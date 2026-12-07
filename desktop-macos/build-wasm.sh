@@ -4,8 +4,28 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export MCL_WASM_INSTALL=0
+# Prefer Homebrew LLVM and LLD over Apple Clang when available.
+if [ "$(uname -s)" = Darwin ] && command -v brew >/dev/null 2>&1; then
+    for formula in lld llvm; do
+        prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+        if [ -n "$prefix" ] && [ -d "$prefix/bin" ]; then
+            export PATH="$prefix/bin:$PATH"
+        fi
+    done
+fi
 export MCL_CLANGXX="${MCL_CLANGXX:-$(command -v clang++)}"
 export MCL_CLANG="${MCL_CLANG:-$(command -v clang)}"
+# Fail before compiling hundreds of files if the WASM linker is unavailable.
+PROBE="$(mktemp -d)"
+trap 'rm -rf "$PROBE"' EXIT
+printf 'extern "C" int mcl_link_probe(void) { return 0; }\n' > "$PROBE/probe.cpp"
+if ! "$MCL_CLANGXX" --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export=mcl_link_probe -o "$PROBE/probe.wasm" "$PROBE/probe.cpp"; then
+    echo "WebAssembly compiler/linker unavailable. On macOS: brew install llvm lld" >&2
+    echo "Then place both formula bin directories on PATH, or set MCL_CLANGXX and MCL_CLANG explicitly." >&2
+    exit 1
+fi
+rm -rf "$PROBE"
+trap - EXIT
 # Derive a temporary script alongside the upstream script so its relative
 # paths and compile flags remain intact. Fail closed if upstream changes.
 TMP="$(mktemp "$ROOT/tools/.desktop-wasm.XXXXXX")"
