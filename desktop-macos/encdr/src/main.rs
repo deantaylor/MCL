@@ -9,6 +9,7 @@ fn main() {
     let mut encdr = Encdr::new(EncdrConfig::default()).expect("ENCDR initialization");
     let id = encdr.wait_for_controller(&[(0x17cc,0x1610),(0x17cc,0x1620),(0x17cc,0x1630)]).expect("Komplete Kontrol Mk2");
     eprintln!("MCL: Komplete Kontrol connected");
+    send(serde_json::json!({"type":"controllerState","state":"connected"}));
     let events = encdr.events().clone();
     let (tx,rx)=mpsc::channel();
     std::thread::spawn(move || {
@@ -36,6 +37,7 @@ fn main() {
             fine=[0.0;4];
         }
         if control && !owned {dirty=true;clear_left=true;for n in 1..=8 {encdr.set_led(id,&format!("top_{n}"),LedValue::Single(158));}}
+        if control != owned { send(serde_json::json!({"type":"controllerState","state":if control {"connected"} else {"released"}})); }
         owned=control;
         while let Ok(event)=events.try_recv() {
             match event {
