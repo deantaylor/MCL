@@ -1,0 +1,47 @@
+name: Desktop regression
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Host syntax and unit tests
+        run: |
+          for f in desktop-macos/*.mjs; do node --check "$f"; done
+          node --test desktop-macos/*.test.mjs
+      - name: Workspace regression
+        run: |
+          swiftc desktop-macos/app/ProjectStore.swift desktop-macos/app/ProjectStoreTests.swift -o /tmp/mcl-workspace-tests
+          /tmp/mcl-workspace-tests
+      - name: Native app and MIDI bridge compile
+        run: |
+          swiftc -framework AppKit -framework WebKit desktop-macos/app/main.swift desktop-macos/app/ProjectStore.swift -o /tmp/mcl-native
+          clang++ -std=c++17 desktop-macos/coremidi-bridge.cpp -framework CoreMIDI -framework CoreAudio -framework CoreFoundation -o /tmp/mcl-midi
+      - name: WASM compiler
+        run: brew install llvm lld
+      - name: Portable firmware build
+        run: bash desktop-macos/build-wasm.sh
+      - name: Verify native bundle (without optional controller)
+        run: MCL_SKIP_ENCDR=1 bash desktop-macos/app/build.sh
+  avr:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [megacommand, megacmd]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: pip install platformio
+      - run: pio run -e ${{ matrix.target }}
