@@ -134,7 +134,7 @@ function startController(){
         else {child.lastFrame=null;child.lastSurface=null;controllerFrame(child)}
         return;
       }
-      if(controllerState==='connected'&&['perfDelta','mixerDelta','mixerMute'].includes(m.type)){if(Number.isInteger(m.id)&&m.id>=0&&m.id<(m.type==='perfDelta'?4:16)&&(m.type==='mixerMute'||(Number.isInteger(m.delta)&&Math.abs(m.delta)<=127)))worker.postMessage(m);return}
+      if(controllerState==='connected'&&['perfDelta','mixerDelta','mixerMute','fxDelta'].includes(m.type)){if(Number.isInteger(m.id)&&m.id>=0&&m.id<(m.type==='perfDelta'?4:16)&&(m.type==='mixerMute'||(Number.isInteger(m.delta)&&Math.abs(m.delta)<=127)))worker.postMessage(m);return}
       if(controllerState!=='connected'||!['button','encoder','encoderButton'].includes(m.type)||!Number.isInteger(m.id)||m.id<0||m.id>(m.type==='button'?37:3))return;
       if(m.type==='encoder'){if(!Number.isInteger(m.delta)||Math.abs(m.delta)>127)return;worker.postMessage(m)}
       else buttonInput('controller',m);
