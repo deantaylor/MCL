@@ -98,6 +98,11 @@ struct PendingHostMidiByte {
 };
 
 static PendingHostMidiByte s_host_midi_pending[3];
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+static void run_sequencer_tick_for_audio();
+static uint32_t pump_sequencer_midi_output_for_audio();
+static uint32_t recovered_interp_ticks = 0;
+#endif
 
 static MidiUartClass* uart_for_port(int32_t port) {
     switch (port) {
@@ -218,11 +223,26 @@ void mcl_wasm_pump_host_midi_input(uint32_t max_bytes_per_port) {
 
             auto push = [&]() {
 #ifdef MCL_MACOS_TIMESTAMPED_MIDI
+                // An incoming clock replaces interp_budget. Complete the old
+                // pulse's remaining subdivisions first, otherwise a late
+                // service slice permanently loses musical ticks.
+                const bool clock_pulse = pending.value == 0xF8 &&
+                    uart_for_port(port) == MidiClock.uart_clock_recv;
+                if (clock_pulse && MidiClock.state == MidiClockClass::STARTED &&
+                    !MidiClock.inCallback) {
+                    while (MidiClock.interp_budget > 0) {
+                        MidiClock.increment192Counter();
+                        MidiClock.interp_budget--;
+                        recovered_interp_ticks++;
+                        run_sequencer_tick_for_audio();
+                    }
+                }
                 MidiClock.host_clock_stamp = pending.stamp;
 #endif
                 const int32_t accepted = mcl_midi_in_push(port, pending.value);
 #ifdef MCL_MACOS_TIMESTAMPED_MIDI
                 MidiClock.host_clock_stamp = -1;
+                if (clock_pulse && accepted) pump_sequencer_midi_output_for_audio();
 #endif
                 return accepted;
             };
@@ -403,6 +423,9 @@ static void trace_gui_stage(uint32_t frame, const char* phase) {
 extern "C" void mcl_setup(void) {
     s_timer1_remainder_us = 0;
     s_timer2_remainder_us = 0;
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+    recovered_interp_ticks = 0;
+#endif
     mcl_desktop_setup();
 }
 
@@ -514,6 +537,12 @@ extern "C" void mcl_tick_gui(void) {
 #endif
 #endif
 }
+
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+extern "C" __attribute__((used,visibility("default"))) uint32_t mcl_debug_recovered_ticks(void) {
+    return recovered_interp_ticks;
+}
+#endif
 
 // ---- Framebuffer ---------------------------------------------------------
 //
