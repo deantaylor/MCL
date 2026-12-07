@@ -30,3 +30,6 @@ MCL_WASM_EXPORT("perf_open", "mcl_perf_open", optional, "void mcl_perf_open(void
 MCL_WASM_EXPORT("surface_mixer_track", "mcl_surface_mixer_track", optional, "uint32_t mcl_surface_mixer_track(int32_t track);")
 MCL_WASM_EXPORT("surface_mixer_delta", "mcl_surface_mixer_delta", optional, "void mcl_surface_mixer_delta(int32_t track, int32_t delta);")
 MCL_WASM_EXPORT("surface_mixer_mute", "mcl_surface_mixer_mute", optional, "void mcl_surface_mixer_mute(int32_t track);")
+
+MCL_WASM_EXPORT("surface_render", "mcl_surface_render", optional, "uint32_t mcl_surface_render(int32_t mode, int32_t bank);")
+MCL_WASM_EXPORT("surface_right_labels", "mcl_surface_right_labels", optional, "uint32_t mcl_surface_right_labels(void);")
