@@ -26,3 +26,7 @@ MCL_WASM_EXPORT("perf_values", "mcl_perf_values", optional, "uint32_t mcl_perf_v
 MCL_WASM_EXPORT("perf_name_offset", "mcl_perf_name_offset", optional, "uint32_t mcl_perf_name_offset(int32_t idx);")
 MCL_WASM_EXPORT("perf_delta", "mcl_perf_delta", optional, "void mcl_perf_delta(int32_t idx, int32_t delta);")
 MCL_WASM_EXPORT("perf_open", "mcl_perf_open", optional, "void mcl_perf_open(void);")
+
+MCL_WASM_EXPORT("surface_mixer_track", "mcl_surface_mixer_track", optional, "uint32_t mcl_surface_mixer_track(int32_t track);")
+MCL_WASM_EXPORT("surface_mixer_delta", "mcl_surface_mixer_delta", optional, "void mcl_surface_mixer_delta(int32_t track, int32_t delta);")
+MCL_WASM_EXPORT("surface_mixer_mute", "mcl_surface_mixer_mute", optional, "void mcl_surface_mixer_mute(int32_t track);")
