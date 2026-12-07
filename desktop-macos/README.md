@@ -25,7 +25,7 @@ clang++ -std=c++17 -O2 desktop-macos/coremidi-bridge.cpp -framework CoreMIDI -fr
 MCL_COREMIDI=auto node desktop-macos/server.mjs
 ```
 
-Open the printed localhost URL. Select the Machinedrum input and output in MIDI connections, save, stop playback, then stop and restart the server with the same command. Preferences are stored by CoreMIDI endpoint unique ID in midi-preferences.json alongside the data directory. Missing endpoints require selecting available devices. This mode currently supports one native MIDI port; changes apply on restart, not live.
+Open the printed localhost URL. Select the Machinedrum input and output in MIDI connections, save, stop playback, then stop and restart the server with the same command. Preferences are stored by CoreMIDI endpoint unique ID in midi-preferences.json alongside the data directory. Missing endpoints require selecting available devices. Native auto mode supports three independent firmware ports (DIN A, DIN B, USB). Port 1 requires both endpoints; Ports 2 and 3 can have either direction independently disabled. Existing single-pair preferences migrate automatically. Changes apply on restart, not live.
 
 Legacy index-based launch remains available: run `desktop-macos/coremidi-bridge --list` and set MCL_COREMIDI to the selected input and output indices separated by a comma. Without MCL_COREMIDI, the browser Web MIDI mode is available. Do not run both modes simultaneously.
 
@@ -47,7 +47,8 @@ Keep NI background hardware services running. The right screen mirrors the OLED 
 - [x] Initial standalone macOS window and local bundle build script (implementation).
 - [ ] Validate native application startup, restart, shutdown and bundled helpers on macOS.
 - [ ] Device disconnect/reconnect and safe input ownership across browser and ENCDR.
-- [ ] Multiple native MIDI ports.
+- [x] Three native MIDI ports and independent endpoint preferences (implementation).
+- [ ] Hardware-test simultaneous multi-port routing, clock selection and optional endpoints.
 - [ ] Project manager, import/export, backup and recovery.
 - [ ] Verify performance macros and scene morphing.
 - [ ] Measure outgoing MIDI timing under load.
