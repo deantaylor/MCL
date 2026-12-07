@@ -84,7 +84,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         guard confirmedWorkspaceStop() else { return }
         let wasRunning = host?.isRunning == true
         stop()
-        do { try projects.snapshot(); try body() } catch { projectError(error) }
+        do { if !wasRunning { try projects.snapshot() }; try body() } catch { projectError(error) }
         if wasRunning { start() }
     }
     private func chooseDirectory(_ title: String, initial: URL? = nil) -> URL? {
@@ -351,7 +351,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             p.interrupt()
             p.waitUntilExit()
         }
-        if let p = host, p.isRunning == false, p.terminationReason == .exit, p.terminationStatus == 0 { try? projects.markClean() }
+        if let p = host, p.isRunning == false, p.terminationReason == .exit, p.terminationStatus == 0 {
+            do { try projects.snapshot(); try projects.markClean() } catch { NSLog("Workspace backup failed: %@", error.localizedDescription) }
+        }
         host = nil
         stdout = nil
         stderr = nil
