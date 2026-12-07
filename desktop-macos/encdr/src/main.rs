@@ -44,8 +44,8 @@ fn header(p:&mut [u8],frame:&[u8],first_row:usize,rows:usize){
     }
 }
 fn clear(p:&mut [u8]){for pixel in p.chunks_exact_mut(4){pixel.copy_from_slice(&[15,24,15,255]);}}
-fn rotary(i:usize,delta:i32,mode:usize,bank:usize){
-    let (kind,idx)=if i>4{("encoder",i-5)}else if mode==0{("perfDelta",i-1)}else{("mixerDelta",bank*4+i-1)};
+fn rotary(i:usize,delta:i32,mode:usize,bank:usize,fx_banks:[usize;2]){
+    let (kind,idx)=if i>4{("encoder",i-5)}else if mode==0{("perfDelta",i-1)}else if mode==1{("mixerDelta",bank*4+i-1)}else{("fxDelta",(mode-2)*8+fx_banks[mode-2]*4+i-1)};
     send(serde_json::json!({"type":kind,"id":idx,"delta":delta.clamp(-127,127)}));
 }
 fn button_id(name:&str)->Option<usize>{
@@ -76,7 +76,7 @@ fn main() {
     let mut left_dirty=true;
     let mut left_pixels=vec![0u8;480*272*4];
     let mut left_frames:Vec<Vec<u8>>=Vec::new();
-    let mut right_labels:Vec<u8>=Vec::new();let mut mode=0usize;let mut bank=0usize;
+    let mut right_labels:Vec<u8>=Vec::new();let mut mode=0usize;let mut bank=0usize;let mut fx_banks=[0usize;2];
     let sensitivity=std::env::var("MCL_ENCDR_SENSITIVITY").ok().and_then(|v|v.parse::<f32>().ok()).filter(|v|v.is_finite() && *v>=10.0 && *v<=1000.0).unwrap_or(100.0);
     let mut fine=[0.0f32;8];
     let mut owned=false;
@@ -105,8 +105,10 @@ fn main() {
                             match name.as_ref(){
                                 "top_1"|"plugin"=>mode=0,
                                 "top_2"|"mixer"=>{if mode==1{bank=(bank+1)%4;}else{mode=1;}},
-                                "top_3"|"page_left"=>bank=(bank+3)%4,
-                                "top_4"|"page_right"=>bank=(bank+1)%4,
+                                "top_3"=>{if mode==2{fx_banks[0]^=1;}mode=2;},
+                                "top_4"=>{if mode==3{fx_banks[1]^=1;}mode=3;},
+                                "page_left"=>{if mode==1{bank=(bank+3)%4;}else if mode>=2{fx_banks[mode-2]^=1;}},
+                                "page_right"=>{if mode==1{bank=(bank+1)%4;}else if mode>=2{fx_banks[mode-2]^=1;}},
                                 _=>{}
                             }
                             left_dirty=true;
@@ -123,12 +125,12 @@ fn main() {
                     if let Some(i)=name.strip_prefix("encoder_").and_then(|s|s.parse::<usize>().ok()).filter(|n|(1..=8).contains(n)) {
                         fine[i-1]+=delta*sensitivity;
                         let steps=fine[i-1].trunc() as i32;
-                        if steps!=0 {fine[i-1]-=steps as f32;rotary(i,steps,mode,bank);}
+                        if steps!=0 {fine[i-1]-=steps as f32;rotary(i,steps,mode,bank,fx_banks);}
                     }
                 }
                 Event::Encoder {device,name,delta} if device==id && owned => {
                     if let Some(i)=name.strip_prefix("encoder_").and_then(|s|s.parse::<usize>().ok()).filter(|n|(1..=8).contains(n)) {
-                        rotary(i,delta,mode,bank);
+                        rotary(i,delta,mode,bank,fx_banks);
                     }
                 }
                 _=>{}
@@ -139,7 +141,7 @@ fn main() {
                 if let Ok(bytes)=serde_json::from_str::<Vec<u8>>(&line){if bytes.len()==1024 && bytes!=frame {frame=bytes;dirty=true;}}
                 else if let Ok(msg)=serde_json::from_str::<serde_json::Value>(&line){
                     if msg["type"]=="surfaceState" {
-                        if let Ok(v)=serde_json::from_value::<Vec<Vec<u8>>>(msg["frames"].clone()){if v.len()==5&&v.iter().all(|f|f.len()==1024)&&left_frames!=v{left_frames=v;left_dirty=true;}}
+                        if let Ok(v)=serde_json::from_value::<Vec<Vec<u8>>>(msg["frames"].clone()){if v.len()==9&&v.iter().all(|f|f.len()==1024)&&left_frames!=v{left_frames=v;left_dirty=true;}}
                         if let Ok(v)=serde_json::from_value::<Vec<u8>>(msg["rightLabels"].clone()){if v.len()==1024&&right_labels!=v{right_labels=v;dirty=true;}}
                     }
                 }
@@ -154,7 +156,7 @@ fn main() {
             encdr.submit_screen(id,"right",&pixels);
             dirty=false;
         }
-        if owned && left_dirty && encdr.screen_backlog(id)<2 {clear(&mut left_pixels);if let Some(f)=left_frames.get(if mode==0{0}else{bank+1}){header(&mut left_pixels,f,48,9);blit(&mut left_pixels,f,48,72,3,40);let x=mode*120;for y in 25..27{for xx in x+12..x+108{let k=(y*480+xx)*4;left_pixels[k..k+4].copy_from_slice(&[190,255,180,255]);}}}encdr.submit_screen(id,"left",&left_pixels);left_dirty=false;}
+        if owned && left_dirty && encdr.screen_backlog(id)<2 {clear(&mut left_pixels);if let Some(f)=left_frames.get(if mode==0{0}else if mode==1{bank+1}else{5+(mode-2)*2+fx_banks[mode-2]}){header(&mut left_pixels,f,48,9);blit(&mut left_pixels,f,48,72,3,40);let x=mode*120;for y in 25..27{for xx in x+12..x+108{let k=(y*480+xx)*4;left_pixels[k..k+4].copy_from_slice(&[190,255,180,255]);}}}encdr.submit_screen(id,"left",&left_pixels);left_dirty=false;}
         std::thread::sleep(Duration::from_millis(4));
     }
 }
