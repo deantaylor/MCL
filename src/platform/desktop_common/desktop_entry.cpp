@@ -59,7 +59,7 @@ void mcl_desktop_setup(void) {
 void mcl_desktop_tick(void) {
 #if defined(PLATFORM_WASM)
     if (!g_setup_requested) return;
-    desktop_advance_clocks();
+    if (!g_setup_done) desktop_advance_clocks();
 #ifdef MCL_DESKTOP_LINK_MCL_CORE
     if (!g_setup_done) {
         setup();
