@@ -266,7 +266,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 try FileManager.default.createDirectory(at: prefsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONSerialization.data(withJSONObject: prefs).write(to: prefsURL, options: .atomic)
                 midiConfirmed = true
-                start()
+                // Let AppKit unwind the modal session before ordering the main window.
+                DispatchQueue.main.async { [weak self] in self?.start() }
                 return
             } catch {
                 let warning = NSAlert(); warning.messageText = "Could not save MIDI preferences"; warning.informativeText = error.localizedDescription; warning.runModal()
@@ -280,7 +281,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         pending = Data()
         lastError = ""
         origin = nil
-        window.orderOut(nil)
+        web.loadHTMLString("<body style='background:#181b20;color:#ddd;font:16px system-ui;padding:24px'>Starting MCL…</body>", baseURL: nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         let p = Process()
         let out = Pipe(), err = Pipe()
         p.executableURL = resources.appendingPathComponent("node")
@@ -322,7 +325,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 self.showError("MCL engine exited (\(process.terminationStatus)).\n" + self.lastError)
             }
         }
-        do { try p.run(); hostLaunched = true } catch { showError("Could not launch engine: \(error)") }
+        do { try p.run(); hostLaunched = true } catch { showError("Could not launch engine: \(error)"); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self = self, self.generation == current, self.origin == nil else { return }
+            self.showError("MCL engine did not announce its local interface.\n" + self.lastError)
+        }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard midiConfirmed, origin != nil, (error as NSError).code != NSURLErrorCancelled else { return }
+        showError("Could not load MCL interface: \(error.localizedDescription)")
     }
     private func consume(_ data: Data, generation current: Int) {
         guard generation == current else { return }
@@ -360,6 +371,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
               url.scheme == origin.scheme, url.host == origin.host,
               url.port == origin.port else { return }
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
