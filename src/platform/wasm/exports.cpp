@@ -86,7 +86,13 @@ static MenuPage<mcl_config_page_N> s_debug_mcl_config_page(
 static SystemMenuPage s_debug_system_page(&s_debug_menu_value_encoder,
                                           &s_debug_menu_entry_encoder);
 
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+extern "C" int32_t host_midi_in_timestamp();
+#endif
 struct PendingHostMidiByte {
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+    int32_t stamp = -1;
+#endif
     bool valid = false;
     uint8_t value = 0;
 };
@@ -204,12 +210,25 @@ void mcl_wasm_pump_host_midi_input(uint32_t max_bytes_per_port) {
                 if (byte_val < 0)
                     break;
                 pending.value = (uint8_t)byte_val;
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+                pending.stamp = host_midi_in_timestamp();
+#endif
                 pending.valid = true;
             }
 
-            if (!mcl_midi_in_push(port, pending.value)) {
+            auto push = [&]() {
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+                MidiClock.host_clock_stamp = pending.stamp;
+#endif
+                const int32_t accepted = mcl_midi_in_push(port, pending.value);
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+                MidiClock.host_clock_stamp = -1;
+#endif
+                return accepted;
+            };
+            if (!push()) {
                 handleIncomingMidi();
-                if (!mcl_midi_in_push(port, pending.value))
+                if (!push())
                     break;
             }
             pending.valid = false;
