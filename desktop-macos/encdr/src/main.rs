@@ -1,4 +1,4 @@
-use encdr::{Encdr, EncdrConfig, Event};
+use encdr::{Encdr, EncdrConfig, Event, LedValue};
 use std::{io::{self, BufRead, Write}, sync::mpsc, time::Duration};
 
 fn send(v: serde_json::Value) {
@@ -58,6 +58,13 @@ fn button_id(name:&str)->Option<usize>{
         _=>None,
     }
 }
+// NI monochrome button intensity: dim idle, active, maximum on press.
+const LIT_BUTTONS: [&str; 13] = ["top_1","top_2","top_3","top_4","top_5","top_6","top_7","top_8","shift","page_left","page_right","plugin","mixer"];
+fn button_brightness(index:usize, pressed:bool, mode:usize)->u8 {
+    if pressed {255}
+    else if index==mode || (index==11 && mode==0) || (index==12 && mode==1) {127}
+    else {34}
+}
 fn main() {
     let mut encdr = Encdr::new(EncdrConfig::default()).expect("ENCDR initialization");
     let id = encdr.wait_for_controller(&[(0x17cc,0x1610),(0x17cc,0x1620),(0x17cc,0x1630)]).expect("Komplete Kontrol Mk2");
@@ -81,6 +88,7 @@ fn main() {
     let mut fine=[0.0f32;8];
     let mut owned=false;
     let mut held=[false;38];let mut left_shift=false;
+    let mut button_pressed=[false;13];let mut last_light=[None;13];
     loop {
         let control=encdr.has_control(id);
         if owned && !control {
@@ -89,7 +97,7 @@ fn main() {
                 if i<4 {send(serde_json::json!({"type":"encoderButton","id":i,"down":false}));}
                 *h=false;
             }}
-            fine=[0.0;8];left_shift=false;
+            fine=[0.0;8];left_shift=false;button_pressed=[false;13];last_light=[None;13];
         }
         if control && !owned {dirty=true;left_dirty=true;}
         if control != owned { send(serde_json::json!({"type":"controllerState","state":if control {"connected"} else {"released"}})); }
@@ -98,6 +106,7 @@ fn main() {
             match event {
                 Event::DeviceDisconnected {id:gone,..} if gone==id => return,
                 Event::Button {device,name,pressed} if device==id && owned => {
+                    if let Some(i)=LIT_BUTTONS.iter().position(|&n|n==&name[..]){button_pressed[i]=pressed;}
                     if name=="shift"{left_shift=pressed;}
                     if ["top_1","top_2","top_3","top_4","page_left","page_right","mixer","plugin"].contains(&&name[..]){
                         if pressed {
@@ -157,6 +166,15 @@ fn main() {
             dirty=false;
         }
         if owned && left_dirty && encdr.screen_backlog(id)<2 {clear(&mut left_pixels);if let Some(f)=left_frames.get(if mode==0{0}else if mode==1{bank+1}else{5+(mode-2)*2+fx_banks[mode-2]}){header(&mut left_pixels,f,48,9);blit(&mut left_pixels,f,48,72,3,40);let x=mode*120;for y in 25..27{for xx in x+12..x+108{let k=(y*480+xx)*4;left_pixels[k..k+4].copy_from_slice(&[190,255,180,255]);}}}encdr.submit_screen(id,"left",&left_pixels);left_dirty=false;}
+        if owned {
+            for (i,name) in LIT_BUTTONS.iter().enumerate() {
+                let value=button_brightness(i,button_pressed[i],mode);
+                if last_light[i]!=Some(value) {
+                    encdr.set_led(id,name,LedValue::Single(value));
+                    last_light[i]=Some(value);
+                }
+            }
+        }
         std::thread::sleep(Duration::from_millis(4));
     }
 }
