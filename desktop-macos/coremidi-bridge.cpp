@@ -35,6 +35,20 @@ static void receive(const MIDIPacketList* list, void*, void*) {
     fflush(stdout);
 }
 int main(int argc, char** argv) {
+    if (argc==2 && !strcmp(argv[1],"--list-ids")) {
+        for (int direction=0;direction<2;++direction) {
+            auto count=direction?MIDIGetNumberOfDestinations():MIDIGetNumberOfSources();
+            for(ItemCount i=0;i<count;++i) {
+                auto ep=direction?MIDIGetDestination(i):MIDIGetSource(i);
+                SInt32 uid=0;
+                if(MIDIObjectGetIntegerProperty(ep,kMIDIPropertyUniqueID,&uid)) continue;
+                printf("%s %d ",direction?"OUT":"IN",(int)uid);
+                for(unsigned char c:name(ep)) printf("%02x",c);
+                putchar('\n');
+            }
+        }
+        return 0;
+    }
     if (argc==2 && !strcmp(argv[1],"--list")) {
         for (ItemCount i=0;i<MIDIGetNumberOfSources();++i)
             printf("IN  %lu  %s\n",(unsigned long)i,name(MIDIGetSource(i)).c_str());
@@ -42,9 +56,21 @@ int main(int argc, char** argv) {
             printf("OUT %lu  %s\n",(unsigned long)i,name(MIDIGetDestination(i)).c_str());
         return 0;
     }
-    if (argc!=3) { fprintf(stderr,"usage: coremidi-bridge INPUT_INDEX OUTPUT_INDEX\n"); return 1; }
+    bool byId=argc==4 && !strcmp(argv[1],"--uid");
+    if (argc!=3 && !byId) { fprintf(stderr,"usage: coremidi-bridge INPUT_INDEX OUTPUT_INDEX\n"); return 1; }
     char *a=nullptr,*b=nullptr;
-    auto in=strtoul(argv[1],&a,10), out=strtoul(argv[2],&b,10);
+    auto in=strtoul(argv[1+byId],&a,10), out=strtoul(argv[2+byId],&b,10);
+    if(byId && !*a && !*b) {
+        auto find=[](bool output,SInt32 uid)->ItemCount {
+            auto count=output?MIDIGetNumberOfDestinations():MIDIGetNumberOfSources();
+            for(ItemCount i=0;i<count;++i) {
+                SInt32 actual=0;
+                if(!MIDIObjectGetIntegerProperty(output?MIDIGetDestination(i):MIDIGetSource(i),kMIDIPropertyUniqueID,&actual) && actual==uid) return i;
+            }
+            return count;
+        };
+        in=find(false,(SInt32)in);out=find(true,(SInt32)out);
+    }
     if (*a || *b || in>=MIDIGetNumberOfSources() || out>=MIDIGetNumberOfDestinations()) {
         fprintf(stderr,"Invalid MIDI endpoint index\n"); return 1;
     }
