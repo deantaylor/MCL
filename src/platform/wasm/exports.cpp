@@ -664,29 +664,14 @@ extern "C" uint32_t mcl_surface_render(int32_t mode,int32_t bank) {
     if(mode<0 || mode>1 || bank<0 || bank>3)return 0;
     auto& d=surface_oled;
     d.clearDisplay();d.setFont();d.setTextSize(1);d.setTextWrap(false);d.setTextColor(WHITE);
-    d.setCursor(3,1);d.print("PERF");
-    d.setCursor(34,1);d.print("MIX");
-    d.setCursor(65,1);d.print("BNK-");
-    d.setCursor(97,1);d.print("BNK+");
-    d.drawFastHLine(mode*32,10,30,WHITE);
-    if(mode){mixer_page.draw_surface(d,bank);return (uint32_t)(uintptr_t)d.getBuffer();}
-    for(int i=0;i<4;i++){
-        int x=i*32;
-        uint32_t word=mode?mcl_surface_mixer_track(bank*4+i):((mcl_perf_values()>>(i*8))&255);
-        unsigned v=word&255;
-        d.setCursor(x+1,15);
-        if(mode){d.print("T");d.print(bank*4+i+1);}
-        else {
-            auto* e=perf_page.perf_encoders[i];
-            if(e){for(int j=0;j<5 && e->name[j];j++)d.write(e->name[j]);}
-            else {d.print("P");d.print(i+1);}
-        }
-        d.drawRect(x+3,27,26,8,WHITE);
-        if(v<=127){d.fillRect(x+5,29,(v*22)/127,4,WHITE);d.setCursor(x+7,39);d.print(v);}
-        else {d.setCursor(x+7,39);d.print("--");}
-        if(mode){d.setCursor(x+1,52);d.print((word>>8)==0?"ON":(word>>8)==1?"MUTE":"--");}
-        else {d.setCursor(x+1,52);d.print("MAC");}
-    }
+    if(mode)mixer_page.draw_surface(d,bank);
+    else mixer_page.draw_surface_perf(d);
+    d.setFont();d.setTextColor(WHITE);
+    d.setCursor(3,48);d.print("PERF");
+    d.setCursor(34,48);d.print("MIX");
+    d.setCursor(65,48);d.print("BNK-");
+    d.setCursor(97,48);d.print("BNK+");
+    d.drawFastHLine(mode*32,57,30,WHITE);
     return (uint32_t)(uintptr_t)d.getBuffer();
 }
 extern "C" uint32_t mcl_surface_right_labels(void) {
