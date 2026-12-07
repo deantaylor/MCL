@@ -63,7 +63,7 @@ objects=(); pids=()
 for f in "${MCL_CPP[@]}" "${MCL_C[@]}" "${DESKTOP_COMMON_CPP[@]}" "${WASM_CPP[@]}" "${WASM_LIBC_C[@]}" "${RESOURCE_CPP[@]}"; do
   obj="$OUT/obj/$(printf '%s' "$f" | shasum | cut -d' ' -f1).o"
   objects+=("$obj")
-  "$CXX" "${COMMON_FLAGS[@]}" "${CXX_FLAGS[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" -x c++ -c "$f" -o "$obj" & pids+=("$!")
+  "$CXX" "${COMMON_FLAGS[@]}" "${CXX_FLAGS[@]}" "${DEFINES[@]}" -DMCL_MACOS_TIMESTAMPED_MIDI "${INCLUDES[@]}" -x c++ -c "$f" -o "$obj" & pids+=("$!")
   if [ "${#pids[@]}" -ge "${MCL_WASM_JOBS:-4}" ]; then
     for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
     pids=()
