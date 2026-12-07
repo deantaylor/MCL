@@ -28,7 +28,7 @@ if [[ "${MCL_SKIP_ENCDR:-0}" != 1 ]]; then
   mkdir -p "$res/host/encdr/target/release"
   cp desktop-macos/encdr/target/release/mcl-encdr "$res/host/encdr/target/release/"
 fi
-swiftc -O -framework AppKit -framework WebKit desktop-macos/app/main.swift -o "$bundle/Contents/MacOS/MCL"
+swiftc -O -framework AppKit -framework WebKit desktop-macos/app/main.swift desktop-macos/app/ProjectStore.swift -o "$bundle/Contents/MacOS/MCL"
 cp desktop-macos/app/Info.plist "$bundle/Contents/Info.plist"
 # Render the original MCL logo into a native macOS icon.
 swiftc -O -framework AppKit desktop-macos/app/icon.swift -o "$stage/render-icon"
@@ -40,8 +40,7 @@ otool -L "$res/node"
 codesign --force --deep --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
 if [[ -e "$out" ]]; then
-  backup="$out.previous"
-  [[ ! -e "$backup" ]] || { echo "Remove or rename $backup first" >&2; exit 1; }
+  backup="$out.previous-$(date +%Y%m%d-%H%M%S)-$"
   mv "$out" "$backup"
 fi
 mv "$bundle" "$out"
