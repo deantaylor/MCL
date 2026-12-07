@@ -17,6 +17,11 @@
 #define FADE_RATE 7
 
 namespace {
+#if defined(PLATFORM_WASM)
+// Dedicated peak envelope: never consumed by the focused hardware page.
+uint8_t surface_peaks[16] = {};
+uint32_t surface_peak_times[16] = {};
+#endif
 
 uint16_t track_mask_for_len(uint8_t len) NOINLINE();
 uint16_t track_mask_for_len(uint8_t len) {
@@ -159,7 +164,14 @@ void MixerPage::draw_surface(Oled &d, uint8_t bank) {
   target.bind(DeviceIdx::Primary);
   if(target.is_null())return;
   // Same coordinates, faders and mute icons as the normal 16-track page.
-  draw_track_view(d, target, target.default_param(), disp_levels,
+  uint8_t levels[16];
+  const uint32_t now = millis();
+  for(uint8_t i=0;i<16;++i) {
+    const uint32_t elapsed = now - surface_peak_times[i];
+    const uint32_t decay = (elapsed / 16u) * FADE_RATE;
+    levels[i] = decay >= surface_peaks[i] ? 0 : surface_peaks[i] - decay;
+  }
+  draw_track_view(d, target, target.default_param(), levels,
                   0, 16, 8, 11, 0xffff, false);
   d.drawFastHLine(bank*32, 33, 30, WHITE);
 }
@@ -232,6 +244,10 @@ void MixerPage::track_trig(DeviceIdx device_idx, uint8_t track_number,
     ext_disp_levels[track_number] = level;
   } else {
     disp_levels[track_number] = level;
+#if defined(PLATFORM_WASM)
+    surface_peaks[track_number] = level;
+    surface_peak_times[track_number] = millis();
+#endif
   }
 #ifdef LFO_TRACKS
   mcl_seq.report_track_trig(device_idx, track_number);
