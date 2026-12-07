@@ -10,6 +10,7 @@
 #include "../../../../Drivers/DeviceCapabilities.h"
 #include "../../../../Midi/midi-common.h"
 
+class Oled;
 class MidiDevice;
 class DeviceMixerCapability;
 class SeqTrack;
@@ -127,6 +128,9 @@ public:
   void init_perf_states();
   void adjust_param(EncoderParent *enc, uint8_t param);
   void draw_levels();
+#if defined(PLATFORM_WASM)
+  void draw_surface(Oled &display, uint8_t bank);
+#endif
   void draw_encs();
   void redraw();
   void set_level(int curtrack, int value);
