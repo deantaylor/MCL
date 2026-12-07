@@ -63,30 +63,30 @@ int main(int argc, char** argv) {
     }
     bool byId=argc==4 && !strcmp(argv[1],"--uid");
     if (argc!=3 && !byId) { fprintf(stderr,"usage: coremidi-bridge INPUT_INDEX OUTPUT_INDEX\n"); return 1; }
-    char *a=nullptr,*b=nullptr;
-    auto in=strtoul(argv[1+byId],&a,10), out=strtoul(argv[2+byId],&b,10);
-    if(byId && !*a && !*b) {
-        auto find=[](bool output,SInt32 uid)->ItemCount {
-            auto count=output?MIDIGetNumberOfDestinations():MIDIGetNumberOfSources();
-            for(ItemCount i=0;i<count;++i) {
-                SInt32 actual=0;
-                if(!MIDIObjectGetIntegerProperty(output?MIDIGetDestination(i):MIDIGetSource(i),kMIDIPropertyUniqueID,&actual) && actual==uid) return i;
-            }
-            return count;
-        };
-        in=find(false,(SInt32)in);out=find(true,(SInt32)out);
+    auto resolve=[](const char* arg,bool output,bool uid)->MIDIEndpointRef {
+        if(uid && !strcmp(arg,"none")) return 0;
+        char* end=nullptr;
+        long long value=strtoll(arg,&end,10);
+        if(!end || end==arg || *end) { fprintf(stderr,"Invalid endpoint argument\n"); exit(1); }
+        auto count=output?MIDIGetNumberOfDestinations():MIDIGetNumberOfSources();
+        for(ItemCount i=0;i<count;++i) {
+            auto ep=output?MIDIGetDestination(i):MIDIGetSource(i);
+            SInt32 actual=0;
+            if(uid ? (!MIDIObjectGetIntegerProperty(ep,kMIDIPropertyUniqueID,&actual) && actual==value) : value==(long long)i) return ep;
+        }
+        fprintf(stderr,"MIDI endpoint unavailable: %s\n",arg);exit(1);
+    };
+    auto source=resolve(argv[1+byId],false,byId);
+    auto dest=resolve(argv[2+byId],true,byId);
+    MIDIPortRef input=0, output=0;
+    if(source){
+        check(MIDIInputPortCreate(client,CFSTR("MCL input"),receive,nullptr,&input),"MIDIInputPortCreate");
+        check(MIDIPortConnectSource(input,source,nullptr),"MIDIPortConnectSource");
     }
-    if (*a || *b || in>=MIDIGetNumberOfSources() || out>=MIDIGetNumberOfDestinations()) {
-        fprintf(stderr,"Invalid MIDI endpoint index\n"); return 1;
-    }
-    MIDIPortRef input, output;
-    check(MIDIInputPortCreate(client,CFSTR("MCL input"),receive,nullptr,&input),"MIDIInputPortCreate");
-    check(MIDIOutputPortCreate(client,CFSTR("MCL output"),&output),"MIDIOutputPortCreate");
-    check(MIDIPortConnectSource(input,MIDIGetSource(in),nullptr),"MIDIPortConnectSource");
-    auto dest=MIDIGetDestination(out);
-    fprintf(stderr,"CoreMIDI connected: %s -> MCL -> %s\n",name(MIDIGetSource(in)).c_str(),name(dest).c_str());
+    if(dest)check(MIDIOutputPortCreate(client,CFSTR("MCL output"),&output),"MIDIOutputPortCreate");
+    fprintf(stderr,"CoreMIDI connected: %s -> MCL -> %s\n",source?name(source).c_str():"None",dest?name(dest).c_str():"None");
     for (std::string line; std::getline(std::cin,line);) {
-        if (line.empty() || line.size()%2 || line.size()>2097152 || line.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) continue;
+        if (!dest || line.empty() || line.size()%2 || line.size()>2097152 || line.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) continue;
         std::vector<Byte> bytes;
         for (size_t i=0;i<line.size();i+=2) bytes.push_back((Byte)strtoul(line.substr(i,2).c_str(),nullptr,16));
         // CoreMIDI accepts consecutive fragments of a SysEx stream.
