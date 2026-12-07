@@ -13,6 +13,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
     private var quitting = false
     private var lastError = ""
     private let resources = Bundle.main.resourceURL!
+    private lazy var projects = ProjectStore(base: prefsURL.deletingLastPathComponent())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -29,6 +30,21 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit MCL", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
+        let projectItem = NSMenuItem()
+        menu.addItem(projectItem)
+        let projectMenu = NSMenu(title: "Projects")
+        for (title, action, key) in [
+            ("Open workspace…", #selector(openWorkspace), "o"),
+            ("New workspace…", #selector(newWorkspace), "n"),
+            ("Import workspace…", #selector(importWorkspace), ""),
+            ("Export workspace…", #selector(exportWorkspace), ""),
+            ("Back up workspace now", #selector(backupWorkspace), ""),
+            ("Restore backup…", #selector(restoreWorkspace), ""),
+            ("Show workspace in Finder", #selector(showWorkspace), "")
+        ] {
+            projectMenu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
+        projectItem.submenu = projectMenu
         NSApp.mainMenu = menu
 
         web = WKWebView(frame: .zero)
@@ -43,8 +59,73 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        do {
+            try projects.prepare()
+            if projects.wasUnclean {
+                let warning = NSAlert()
+                warning.messageText = "Previous MCL session did not close normally"
+                warning.informativeText = "Your workspace has not been overwritten. You can restore a previous backup as a separate workspace from the Projects menu."
+                warning.runModal()
+            }
+        } catch { showError(error.localizedDescription); return }
         configureMIDI()
     }
+    private func projectError(_ error: Error) {
+        let alert = NSAlert(); alert.messageText = "Workspace operation failed"; alert.informativeText = error.localizedDescription; alert.runModal()
+    }
+    private func confirmedWorkspaceStop() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Stop MCL engine?"
+        alert.informativeText = "Save your firmware project and stop playback first. Unsaved changes are not included in workspace copies."
+        alert.addButton(withTitle: "Continue"); alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    private func workspaceOperation(_ body: () throws -> Void) {
+        guard confirmedWorkspaceStop() else { return }
+        let wasRunning = host?.isRunning == true
+        stop()
+        do { try projects.snapshot(); try body() } catch { projectError(error) }
+        if wasRunning { start() }
+    }
+    private func chooseDirectory(_ title: String, initial: URL? = nil) -> URL? {
+        let panel = NSOpenPanel(); panel.title = title; panel.canChooseFiles = false
+        panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.directoryURL = initial
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+    @objc private func openWorkspace() {
+        let list = projects.available()
+        let popup = NSPopUpButton(frame: NSRect(x: 0,y: 0,width: 360,height: 30))
+        popup.addItems(withTitles: list.map { $0.lastPathComponent })
+        let alert = NSAlert(); alert.messageText = "Open MCL workspace"; alert.accessoryView = popup
+        alert.addButton(withTitle: "Open"); alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, popup.indexOfSelectedItem >= 0 else { return }
+        let selected = list[popup.indexOfSelectedItem]
+        workspaceOperation { try projects.select(selected) }
+    }
+    @objc private func newWorkspace() {
+        let field = NSTextField(frame: NSRect(x: 0,y: 0,width: 360,height: 26))
+        let alert = NSAlert(); alert.messageText = "New MCL workspace"; alert.accessoryView = field
+        alert.addButton(withTitle: "Create"); alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        workspaceOperation { try projects.create(field.stringValue) }
+    }
+    @objc private func importWorkspace() {
+        guard let source = chooseDirectory("Import MCL storage folder") else { return }
+        workspaceOperation { try projects.importCopy(source) }
+    }
+    @objc private func exportWorkspace() {
+        let panel = NSSavePanel(); panel.title = "Export MCL workspace folder"; panel.nameFieldStringValue = projects.current.lastPathComponent + "-export"
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+        workspaceOperation { try projects.exportCopy(target) }
+    }
+    @objc private func backupWorkspace() {
+        workspaceOperation { }
+    }
+    @objc private func restoreWorkspace() {
+        guard let source = chooseDirectory("Choose a backup folder", initial: projects.backups) else { return }
+        workspaceOperation { try projects.restoreCopy(source) }
+    }
+    @objc private func showWorkspace() { NSWorkspace.shared.activateFileViewerSelecting([projects.current]) }
     private var controllerEnabled: Bool {
         UserDefaults.standard.object(forKey: "encdrEnabled") == nil
             ? FileManager.default.isExecutableFile(atPath: resources.appendingPathComponent("host/encdr/target/release/mcl-encdr").path)
@@ -198,11 +279,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         let p = Process()
         let out = Pipe(), err = Pipe()
         p.executableURL = resources.appendingPathComponent("node")
+        do { try projects.markRunning() } catch { showError(error.localizedDescription); return }
+        window.title = "MCL — " + projects.current.lastPathComponent
         p.arguments = [resources.appendingPathComponent("host/server.mjs").path,
-                       resources.appendingPathComponent("mcl.wasm").path]
+                       resources.appendingPathComponent("mcl.wasm").path, projects.current.path]
         p.currentDirectoryURL = resources
         var env = ProcessInfo.processInfo.environment
         env["MCL_COREMIDI"] = "auto"
+        env["MCL_MIDI_PREFS"] = prefsURL.path
         env["MCL_ENCDR"] = controllerEnabled ? "1" : "0"
         p.environment = env
         p.standardOutput = out
@@ -267,6 +351,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             p.interrupt()
             p.waitUntilExit()
         }
+        if let p = host, p.isRunning == false, p.terminationReason == .exit, p.terminationStatus == 0 { try? projects.markClean() }
         host = nil
         stdout = nil
         stderr = nil
