@@ -120,25 +120,34 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             do { devices = try endpoints() } catch { errorText = error.localizedDescription }
             let inputs = devices.filter { !$0.output }
             let outputs = devices.filter { $0.output }
-            let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: prefsURL))) as? [String: Int]
-            let input = NSPopUpButton(frame: NSRect(x: 0, y: 58, width: 420, height: 28))
-            let output = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 28))
-            func populate(_ popup: NSPopUpButton, _ list: [Endpoint], _ key: String) {
-                popup.addItem(withTitle: "Choose MIDI " + key)
-                for ep in list { popup.addItem(withTitle: ep.name + " [\(ep.id)]") }
-                if let uid = saved?[key], let i = list.firstIndex(where: { Int($0.id) == uid }) { popup.selectItem(at: i+1) }
+            let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: prefsURL))) as? [String: Any]
+            let previous = saved?["ports"] as? [[String: Any]] ?? [saved ?? [:], [:], [:]]
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 330))
+            var inputMenus = [NSPopUpButton]()
+            var outputMenus = [NSPopUpButton]()
+            let names = ["Port 1 — DIN A", "Port 2 — DIN B", "Port 3 — USB"]
+            for port in 0..<3 {
+                let y = CGFloat(220 - port * 110)
+                let title = NSTextField(labelWithString: names[port] + (port == 0 ? " (required)" : " (optional)"))
+                title.font = NSFont.boldSystemFont(ofSize: 13)
+                title.frame = NSRect(x: 0, y: y+86, width: 440, height: 20)
+                view.addSubview(title)
+                for (key, list, offset) in [("input", inputs, 48), ("output", outputs, 12)] {
+                    let label = NSTextField(labelWithString: key == "input" ? "Input" : "Output")
+                    label.frame = NSRect(x: 0, y: y+CGFloat(offset)+4, width: 65, height: 20)
+                    let popup = NSPopUpButton(frame: NSRect(x: 68, y: y+CGFloat(offset), width: 372, height: 28))
+                    popup.addItem(withTitle: port == 0 ? "Choose MIDI " + key : "Not connected")
+                    for ep in list { popup.addItem(withTitle: ep.name + " [\(ep.id)]") }
+                    if port < previous.count, let uid = previous[port][key] as? Int,
+                       let i = list.firstIndex(where: { Int($0.id) == uid }) { popup.selectItem(at: i+1) }
+                    view.addSubview(label)
+                    view.addSubview(popup)
+                    if key == "input" { inputMenus.append(popup) } else { outputMenus.append(popup) }
+                }
             }
-            populate(input, inputs, "input")
-            populate(output, outputs, "output")
-            let view = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 110))
-            let inputLabel = NSTextField(labelWithString: "Machinedrum MIDI input")
-            inputLabel.frame = NSRect(x: 0, y: 88, width: 420, height: 20)
-            let outputLabel = NSTextField(labelWithString: "Machinedrum MIDI output")
-            outputLabel.frame = NSRect(x: 0, y: 30, width: 420, height: 20)
-            for item in [inputLabel, outputLabel, input, output] as [NSView] { view.addSubview(item) }
             let alert = NSAlert()
             alert.messageText = "MCL MIDI setup"
-            alert.informativeText = errorText ?? (inputs.isEmpty || outputs.isEmpty ? "No usable MIDI input/output pair found. Connect your interface and refresh." : "Choose the ports connected to your Machinedrum.")
+            alert.informativeText = errorText ?? (inputs.isEmpty || outputs.isEmpty ? "No usable MIDI input/output pair found. Connect your interface and refresh." : "Choose the primary Machinedrum connection and any additional MIDI ports.")
             alert.accessoryView = view
             alert.addButton(withTitle: "Start MCL")
             alert.addButton(withTitle: "Refresh Devices")
@@ -147,11 +156,29 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             let result = alert.runModal()
             if result == .alertThirdButtonReturn { NSApp.terminate(nil); return }
             if result != .alertFirstButtonReturn { continue }
-            guard input.indexOfSelectedItem > 0, output.indexOfSelectedItem > 0 else {
+            guard inputMenus[0].indexOfSelectedItem > 0, outputMenus[0].indexOfSelectedItem > 0 else {
                 let warning = NSAlert(); warning.messageText = "Select both MIDI ports"; warning.runModal(); continue
             }
             do {
-                let prefs = ["input": Int(inputs[input.indexOfSelectedItem-1].id), "output": Int(outputs[output.indexOfSelectedItem-1].id)]
+                var ports = [[String: Any]]()
+                var usedInputs = Set<Int>(), usedOutputs = Set<Int>()
+                for port in 0..<3 {
+                    let i = inputMenus[port].indexOfSelectedItem
+                    let o = outputMenus[port].indexOfSelectedItem
+                    var pair: [String: Any] = ["input": NSNull(), "output": NSNull()]
+                    if i > 0 {
+                        let uid = Int(inputs[i-1].id)
+                        guard usedInputs.insert(uid).inserted else { throw NSError(domain: "MCL MIDI", code: 1, userInfo: [NSLocalizedDescriptionKey: "The same MIDI input cannot be assigned twice."]) }
+                        pair["input"] = uid
+                    }
+                    if o > 0 {
+                        let uid = Int(outputs[o-1].id)
+                        guard usedOutputs.insert(uid).inserted else { throw NSError(domain: "MCL MIDI", code: 2, userInfo: [NSLocalizedDescriptionKey: "The same MIDI output cannot be assigned twice."]) }
+                        pair["output"] = uid
+                    }
+                    ports.append(pair)
+                }
+                let prefs = ["ports": ports]
                 try FileManager.default.createDirectory(at: prefsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONSerialization.data(withJSONObject: prefs).write(to: prefsURL, options: .atomic)
                 start()
