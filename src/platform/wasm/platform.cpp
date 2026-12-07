@@ -115,7 +115,7 @@ void platform_poll() {
 }
 
 void platform_wait_poll() {
-    g_clock_ms = (uint16_t)millis();
+    // The audio tick owns g_clock_ms after setup; do not reset it here.
     // Blocking sysex waits often enter with a request already queued in the
     // MCL UART TX ring. Drain the whole bounded pending batch, not just the
     // first sysex: older status exchanges can otherwise sit in front of the
