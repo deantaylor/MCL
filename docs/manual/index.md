@@ -4,6 +4,8 @@ This manual covers MCL setup, sequencing, grid storage, device configuration and
 
 MCL began on the MegaCommand/MegaCMD hardware platform, with the Machinedrum as the original focus. The project now supports multiple platforms and devices, so this manual uses **MCL** as the project name and refers to MegaCommand only when describing that hardware.
 
+This fork also includes a [macOS development port](sections/macos.md) with optional Komplete Kontrol integration. Its validation status is separate from the original hardware platforms.
+
 > Back up all projects before installing current firmware. Projects may be upgraded automatically on first load and may not remain compatible with older firmware after conversion.
 
 Device OS versions:
