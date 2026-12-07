@@ -49,28 +49,41 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         projectItem.submenu = projectMenu
         NSApp.mainMenu = menu
 
-        web = WKWebView(frame: .zero)
-        web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 650),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "MCL Desktop"
         window.minSize = NSSize(width: 420, height: 500)
-        window.contentView = web
+        window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         // Keep the main panel hidden until MIDI setup has been accepted.
         NSApp.activate(ignoringOtherApps: true)
-        do {
-            try projects.prepare()
-            if projects.wasUnclean {
-                let warning = NSAlert()
-                warning.messageText = "Previous MCL session did not close normally"
-                warning.informativeText = "Your workspace has not been overwritten. You can restore a previous backup as a separate workspace from the Projects menu."
-                warning.runModal()
-            }
-        } catch { showError(error.localizedDescription); return }
+        // Start the modal only once the application launch callback has returned.
+        DispatchQueue.main.async { [weak self] in self?.initialSetup() }
+    }
+    private func initialSetup() {
+        trace("Initial setup")
+        do { try projects.prepare() }
+        catch {
+            let alert = NSAlert()
+            alert.messageText = "Could not open MCL workspace"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         configureMIDI()
+    }
+    private func trace(_ message: String) {
+        NSLog("MCL: %@", message)
+        let url = prefsURL.deletingLastPathComponent().appendingPathComponent("startup.log")
+        let data = Data((Date().description + " " + message + "\n").utf8)
+        if let file = try? FileHandle(forWritingTo: url) {
+            defer { try? file.close() }
+            _ = try? file.seekToEnd()
+            try? file.write(contentsOf: data)
+        } else { try? data.write(to: url) }
     }
     private func projectError(_ error: Error) {
         let alert = NSAlert(); alert.messageText = "Workspace operation failed"; alert.informativeText = error.localizedDescription; alert.runModal()
@@ -232,6 +245,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             let alert = NSAlert()
             alert.messageText = "MCL MIDI setup"
             alert.informativeText = errorText ?? (inputs.isEmpty || outputs.isEmpty ? "No usable MIDI input/output pair found. Connect your interface and refresh." : "Choose the primary Machinedrum connection and any additional MIDI ports.")
+            if projects.wasUnclean { alert.informativeText += "\nPrevious session ended unexpectedly. Existing workspace data and backups are preserved." }
             alert.accessoryView = view
             alert.addButton(withTitle: "Start MCL")
             alert.addButton(withTitle: "Refresh Devices")
@@ -266,6 +280,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 try FileManager.default.createDirectory(at: prefsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONSerialization.data(withJSONObject: prefs).write(to: prefsURL, options: .atomic)
                 midiConfirmed = true
+                trace("MIDI selection confirmed")
                 // Let AppKit unwind the modal session before ordering the main window.
                 DispatchQueue.main.async { [weak self] in self?.start() }
                 return
@@ -281,9 +296,17 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         pending = Data()
         lastError = ""
         origin = nil
+        trace("Starting engine and revealing window")
+        if web == nil {
+            web = WKWebView(frame: window.contentView?.bounds ?? .zero)
+            web.navigationDelegate = self
+            window.contentView = web
+        }
         web.loadHTMLString("<body style='background:#181b20;color:#ddd;font:16px system-ui;padding:24px'>Starting MCL…</body>", baseURL: nil)
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
+        trace("Main window visible: \(window.isVisible)")
         let p = Process()
         let out = Pipe(), err = Pipe()
         p.executableURL = resources.appendingPathComponent("node")
@@ -325,7 +348,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 self.showError("MCL engine exited (\(process.terminationStatus)).\n" + self.lastError)
             }
         }
-        do { try p.run(); hostLaunched = true } catch { showError("Could not launch engine: \(error)"); return }
+        do { try p.run(); hostLaunched = true; trace("Engine PID \(p.processIdentifier)") } catch { showError("Could not launch engine: \(error)"); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
             guard let self = self, self.generation == current, self.origin == nil else { return }
             self.showError("MCL engine did not announce its local interface.\n" + self.lastError)
@@ -345,12 +368,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                let url = URL(string: String(line.dropFirst(5))),
                url.scheme == "http", url.host == "127.0.0.1", url.port != nil {
                 origin = url
+                trace("Local interface ready: \(url)")
                 web.load(URLRequest(url: url))
             }
         }
         if pending.count > 65536 { pending.removeAll() }
     }
     private func showError(_ message: String) {
+        trace(message)
         if !window.isVisible {
             let alert = NSAlert()
             alert.messageText = "MCL could not start"
@@ -395,7 +420,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         stdout = nil
         stderr = nil
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // Closing a startup NSAlert must never terminate the application.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func windowWillClose(_ notification: Notification) {
+        if let closed = notification.object as? NSWindow, closed === window { NSApp.terminate(nil) }
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if midiConfirmed { window.makeKeyAndOrderFront(nil); window.orderFrontRegardless() }
+        return true
+    }
     func applicationWillTerminate(_ notification: Notification) { quitting = true; stop() }
 }
 let app = NSApplication.shared
