@@ -130,8 +130,9 @@ public:
   void draw_levels();
 #if defined(PLATFORM_WASM)
   void draw_surface(Oled &display, uint8_t bank);
+  void draw_surface_perf(Oled &display);
 #endif
-  void draw_encs();
+  void draw_encs(bool register_hits = true);
   void redraw();
   void set_level(int curtrack, int value);
   void set_display_mode(uint8_t param);
