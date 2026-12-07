@@ -46,6 +46,6 @@ export class Runtime {
   release(a){const n=this.allocations.get(a);if(n){this.allocations.delete(a);this.free.push({a,n})}}
   reallocate(a,n){if(!a)return this.allocate(n);if(!n){this.release(a);return 0}const old=this.allocations.get(a);if(!old)return 0;const b=this.allocate(n);if(b){this.bytes(b,Math.min(n,old)).set(this.bytes(a,Math.min(n,old)));this.release(a)}return b}
   frame(){return this.bytes(this.e.mcl_framebuffer_offset(),this.e.mcl_framebuffer_stride()*this.e.mcl_framebuffer_height()).slice()}
-  tick(){this.e.mcl_tick_gui()}
+  tick(){this.e.mcl_tick_gui();if(!this.firstTickDone){this.last=Math.floor((performance.now()-this.start)*1000);this.firstTickDone=true}}
   close(){for(const f of this.files.values())fs.closeSync(f.fd);this.files.clear();this.dirs.clear()}
 }
