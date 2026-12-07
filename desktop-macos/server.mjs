@@ -101,8 +101,8 @@ function buttonInput(source,m){
 }
 function controllerFrame(child=controller){
   if(!child||controller!==child||controllerState!=='connected'||!child.stdin.writable||child.stdin.writableNeedDrain)return;
-  if(frame)child.stdin.write(JSON.stringify(frame.bytes)+'\n');
-  if(surfaceState&&!child.stdin.writableNeedDrain)child.stdin.write(JSON.stringify(surfaceState)+'\n');
+  if(surfaceState&&child.lastSurface!==surfaceState){child.lastSurface=surfaceState;child.stdin.write(JSON.stringify(surfaceState)+'\n');}
+  if(frame&&!child.stdin.writableNeedDrain&&child.lastFrame!==frame){child.lastFrame=frame;child.stdin.write(JSON.stringify(frame.bytes)+'\n');}
 }
 function startController(){
   if(shuttingDown||controller||process.env.MCL_ENCDR!=='1')return;
@@ -123,7 +123,7 @@ function startController(){
   child.on('error',e=>retry(e.message));
   child.on('exit',code=>retry('exited '+code));
   child.stdin.on('error',e=>retry(e.message));
-  child.stdin.on('drain',()=>{if(controller===child&&lastSentFrame!==frame){lastSentFrame=frame;controllerFrame(child)}});
+  child.stdin.on('drain',()=>{if(controller===child)controllerFrame(child)});
   let lastSentFrame=null;
   createInterface({input:child.stdout}).on('line',line=>{
     if(controller!==child||shuttingDown)return;
@@ -131,7 +131,7 @@ function startController(){
       if(m.type==='controllerState'&&['connected','released'].includes(m.state)){
         controllerState=m.state;
         if(m.state==='released')buttonInput('controller',{type:'release'});
-        else {lastSentFrame=frame;controllerFrame(child)}
+        else {child.lastFrame=null;child.lastSurface=null;controllerFrame(child)}
         return;
       }
       if(controllerState==='connected'&&['perfDelta','mixerDelta','mixerMute'].includes(m.type)){if(Number.isInteger(m.id)&&m.id>=0&&m.id<(m.type==='perfDelta'?4:16)&&(m.type==='mixerMute'||(Number.isInteger(m.delta)&&Math.abs(m.delta)<=127)))worker.postMessage(m);return}
