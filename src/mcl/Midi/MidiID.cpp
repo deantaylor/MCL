@@ -37,6 +37,10 @@ bool MidiID::getBlockingId(uint8_t id, uint8_t alternate_id, uint8_t port,
   }
   midi->midiSysex->addSysexListener(&MidiIDSysexListener);
 
+#if defined(PLATFORM_WASM)
+  // Allow for the desktop MIDI bridge and OS scheduling during discovery.
+  if (timeout < 500) timeout = 500;
+#endif
   uint8_t ret = waitForId(id, port, timeout);
 #if defined(PLATFORM_WASM)
   char trace[128];
