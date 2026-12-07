@@ -33,3 +33,5 @@ MCL_WASM_EXPORT("surface_mixer_mute", "mcl_surface_mixer_mute", optional, "void 
 
 MCL_WASM_EXPORT("surface_render", "mcl_surface_render", optional, "uint32_t mcl_surface_render(int32_t mode, int32_t bank);")
 MCL_WASM_EXPORT("surface_right_labels", "mcl_surface_right_labels", optional, "uint32_t mcl_surface_right_labels(void);")
+
+MCL_WASM_EXPORT("surface_fx_delta", "mcl_surface_fx_delta", optional, "void mcl_surface_fx_delta(int32_t idx, int32_t delta);")
