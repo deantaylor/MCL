@@ -6,7 +6,7 @@ export class Runtime {
   constructor(wasm, root, {headless=true, onFrame=()=>{}, onMidi=()=>{}, onPoll=()=>{}}={}) {
     fs.mkdirSync(root,{recursive:true}); this.root=fs.realpathSync(root); this.cwd=this.root;
     this.start=performance.now(); this.last=0; this.files=new Map(); this.dirs=new Map(); this.next=1;
-    this.allocations=new Map(); this.free=[]; this.heap=0; this.input=[[],[],[]]; this.buttons=0n; this.encoders=[0,0,0,0]; this.encoderButtons=0;
+    this.allocations=new Map(); this.free=[]; this.heap=0; this.input=[[],[],[]]; this.pointer=[];this.buttons=0n; this.encoders=[0,0,0,0]; this.encoderButtons=0;
     const us=()=>Math.floor((performance.now()-this.start)*1000);
     const guarded=(f)=> (...args)=>{try{return f(...args)}catch{return -1}};
     const p=(a)=>this.resolve(this.string(a)); const file=(id)=>{const f=this.files.get(id);if(!f)throw Error('Invalid handle');return f};
@@ -17,7 +17,7 @@ export class Runtime {
       host_audio_pending_us:()=>{const t=us();const n=Math.min(20000,Math.max(0,t-this.last));this.last+=n;return n},
       host_display_dirty:()=>onFrame(this.frame()), host_log:a=>fs.writeSync(2,this.string(a)+'\n'),
       host_input_button_mask:()=>this.buttons, host_input_encoder_button_mask:()=>this.encoderButtons,
-      host_input_encoder_delta:i=>{const n=this.encoders[i]??0;this.encoders[i]=0;return n}, host_input_pointer_pop:()=>0,
+      host_input_encoder_delta:i=>{const n=this.encoders[i]??0;this.encoders[i]=0;return n}, host_input_pointer_pop:(a,n)=>{if(n!==12||!this.pointer.length)return 0;const m=this.pointer.shift();const b=this.bytes(a,12);const v=new DataView(b.buffer,b.byteOffset,b.byteLength);v.setUint8(0,m.kind);v.setUint8(1,m.buttons);v.setUint8(2,m.modifiers);v.setUint8(3,0);v.setInt16(4,m.x,true);v.setInt16(6,m.y,true);v.setInt16(8,m.dx,true);v.setInt16(10,m.dy,true);return 1},
       host_midi_in_pop:i=>{const b=this.input[i]?.shift();this.midiStamp=b?.stamp??-1;return b?.byte??-1}, host_midi_in_timestamp:()=>this.midiStamp??-1, host_midi_out_push:(i,b)=>onMidi(i,b),
       host_malloc:n=>this.allocate(n),host_free:a=>this.release(a),host_realloc:(a,n)=>this.reallocate(a,n),
       host_fs_open:guarded((a,m)=>{const C=fs.constants;let flags=(m&3)===3?C.O_RDWR:(m&2)?C.O_WRONLY:C.O_RDONLY;if(m&4)flags|=C.O_CREAT;if(m&8)flags|=C.O_EXCL;if(m&16)flags|=C.O_APPEND;if(m&32)flags|=C.O_TRUNC;const fd=fs.openSync(p(a),flags,0o600);const id=this.next++;this.files.set(id,{fd,pos:(m&16)?fs.fstatSync(fd).size:0,append:!!(m&16)});return id}),
