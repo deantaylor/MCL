@@ -30,6 +30,10 @@ if [[ "${MCL_SKIP_ENCDR:-0}" != 1 ]]; then
 fi
 swiftc -O -framework AppKit -framework WebKit desktop-macos/app/main.swift -o "$bundle/Contents/MacOS/MCL"
 cp desktop-macos/app/Info.plist "$bundle/Contents/Info.plist"
+# Render the original MCL logo into a native macOS icon.
+swiftc -O -framework AppKit desktop-macos/app/icon.swift -o "$stage/render-icon"
+"$stage/render-icon" "$repo/docs/manual/assets/images/mcl_logo_black_short.png" "$stage/MCL.iconset"
+iconutil -c icns "$stage/MCL.iconset" -o "$res/MCL.icns"
 # A copied Homebrew Node may have non-system dylib dependencies. Local
 # development builds can use installed dependencies; distribution cannot.
 otool -L "$res/node"
