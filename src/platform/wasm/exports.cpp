@@ -23,6 +23,8 @@
 #include "Sequencer/MCLSeq.h"
 #include "GUI/Pages/Grid/GridPages.h"
 #include "GUI/Pages/CommonPages.h"
+#include "Drivers/DeviceCapabilities.h"
+#include "Sequencer/SeqTrack.h"
 #include "GUI/Pages/Grid/GridIOPage.h"
 #include "KeyInterface.h"
 #include "NoteInterface.h"
@@ -618,6 +620,38 @@ extern "C" void mcl_perf_delta(int32_t idx,int32_t delta) {
 }
 extern "C" void mcl_perf_open(void) {
     if(mcl.currentPage()!=PERF_PAGE_0)mcl.setPage(PERF_PAGE_0);
+}
+
+// Independent mixer bank; never initialize or switch the active GUI page.
+extern "C" uint32_t mcl_surface_mixer_track(int32_t track) {
+    MixerTarget target;
+    target.bind(DeviceIdx::Primary);
+    if(track<0 || track>=target.track_count())return 0xffff;
+    MidiDeviceMixerParam info;
+    auto* seq=target.seq_track(track);
+    uint32_t value=target.param(track,target.default_param(),&info)?target.param_value_7bit(info):255;
+    return value | ((uint32_t)(seq ? (seq->mute_state != SEQ_MUTE_OFF ? 1 : 0) : 255)<<8);
+}
+extern "C" void mcl_surface_mixer_delta(int32_t track,int32_t delta) {
+    MixerTarget target;
+    target.bind(DeviceIdx::Primary);
+    if(track<0 || track>=target.track_count() || delta < -127 || delta > 127)return;
+    MidiDeviceMixerParam info;
+    auto param=target.default_param();
+    if(target.param(track,param,&info)) {
+        target.set_param(track,param,target.clamp_param_value(info,info.value+delta),true);
+        mixer_page.redraw_mask |= (uint16_t)(1u<<track);
+    }
+}
+extern "C" void mcl_surface_mixer_mute(int32_t track) {
+    MixerTarget target;
+    target.bind(DeviceIdx::Primary);
+    if(track<0 || track>=target.track_count())return;
+    auto* seq=target.seq_track(track);
+    if(!seq)return;
+    bool mute=seq->mute_state==SEQ_MUTE_OFF;
+    if(target.set_seq_mute_state(track,mute))target.mute_track(track,mute);
+    mixer_page.redraw_mutes=true;
 }
 
 // ---- MIDI bridge ---------------------------------------------------------
