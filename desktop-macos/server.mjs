@@ -10,10 +10,26 @@ if(nativeMode){
   native.on('error',e=>{console.error('CoreMIDI:',e.message);process.exit(1)});
   native.on('exit',code=>{console.error('CoreMIDI exited:',code);process.exit(1)});
   native.stdin.on('error',e=>{console.error('CoreMIDI output:',e.message);process.exit(1)});
+  let lastClock=null, intervals=[], duplicateStamps=0;
+  function measureClock(stamp) {
+    if(lastClock!==null){
+      const ms=Number(stamp-lastClock)/1e6;
+      if(ms===0)duplicateStamps++;
+      if(ms>0&&ms<1000)intervals.push(ms);
+      if(intervals.length===96){
+        const mean=intervals.reduce((a,b)=>a+b,0)/intervals.length;
+        const sd=Math.sqrt(intervals.reduce((a,b)=>a+(b-mean)**2,0)/intervals.length);
+        console.log('[clock] pulses=96 mean='+mean.toFixed(3)+'ms min='+Math.min(...intervals).toFixed(3)+'ms max='+Math.max(...intervals).toFixed(3)+'ms sd='+sd.toFixed(3)+'ms bpm='+(2500/mean).toFixed(3)+' duplicate='+duplicateStamps);
+        intervals=[];duplicateStamps=0;
+      }
+    }
+    lastClock=stamp;
+  }
   createInterface({input:native.stdout}).on('line',line=>{
     const match=/^(\d+) ([0-9a-f]+)$/.exec(line);
     if(!match||match[2].length%2)return;
     const bytes=Array.from(Buffer.from(match[2],'hex'));
+    for(const b of bytes)if(b===0xf8)measureClock(BigInt(match[1]));
     worker.postMessage({type:'midi',port:0,bytes,timestampNs:match[1]});
   });
 }
