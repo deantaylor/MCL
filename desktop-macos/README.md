@@ -1,28 +1,49 @@
 # MCL macOS host (development)
 
-The original MCL firmware runs in a Node WebAssembly worker, with a localhost virtual MegaCommand panel. Initial Machinedrum X20 hardware tests passed: enhanced mode, navigation, trigs, track selection, sequencing, transport and parameter locks. Clock display varied 120–129 at a fixed 125 BPM. Grid persistence and performance macros remain unverified.
+The original MCL firmware runs in a Node WebAssembly worker with a localhost hardware-style panel. User hardware testing on Machinedrum X20 verified enhanced mode, navigation, sequencing, transport, parameter locks, stable displayed tempo, playhead alignment, grid save/load, live pattern transitions and project persistence. Basic ENCDR operation was also reported working. Performance morphing and quantitative MIDI output timing remain unverified.
 
-## Native MIDI experiment (macOS)
+## Build and launch
 
-Install Xcode command line tools if necessary (`xcode-select --install`). From the repository root:
+From the repository root, with Node and Xcode command line tools installed:
 
 ```sh
+bash desktop-macos/build-wasm.sh
 clang++ -std=c++17 -O2 desktop-macos/coremidi-bridge.cpp -framework CoreMIDI -framework CoreAudio -framework CoreFoundation -o desktop-macos/coremidi-bridge
-desktop-macos/coremidi-bridge --list
+MCL_COREMIDI=auto node desktop-macos/server.mjs
 ```
 
-Choose the Machinedrum interface input and output indices from the listing. Example for input 0 and output 0:
+Open the printed localhost URL. Select the Machinedrum input and output in MIDI connections, save, stop playback, then stop and restart the server with the same command. Preferences are stored by CoreMIDI endpoint unique ID in midi-preferences.json alongside the data directory. Missing endpoints require selecting available devices. This mode currently supports one native MIDI port; changes apply on restart, not live.
+
+Legacy index-based launch remains available: run `desktop-macos/coremidi-bridge --list` and set MCL_COREMIDI to the selected input and output indices separated by a comma. Without MCL_COREMIDI, the browser Web MIDI mode is available. Do not run both modes simultaneously.
+
+The native helper captures arrival timestamps for tempo measurement. Output is immediate rather than timestamped. Native input traffic is not counted by browser diagnostics.
+
+## Optional Komplete Kontrol S-Series Mk2
 
 ```sh
-MCL_COREMIDI=0,0 node desktop-macos/server.mjs
+cargo build --release --manifest-path desktop-macos/encdr/Cargo.toml
+MCL_ENCDR=1 MCL_COREMIDI=auto node desktop-macos/server.mjs
 ```
 
-Open the printed localhost URL. Port 1 is assigned to native MIDI; browser MIDI is disabled. Other ports are not supported in this experimental mode. The helper captures CoreMIDI arrival timestamps and forwards them to the host, but the firmware worker does not yet consume those timestamps for scheduling. Output is immediate rather than timestamped. Native RX is not counted by the browser diagnostics. Native helper compilation and physical operation require macOS testing.
+Keep NI background hardware services running. The right screen mirrors the OLED near its bottom; top buttons 5–8 are Save, Page, Shift/Menu, Load. Knobs 5–8 are MCL encoders, top buttons 1–4 their pushes. The left screen is reserved. The browser remains available with ASDF shortcuts and drag/scroll knobs.
 
-For the previous Web MIDI mode, launch without MCL_COREMIDI:
+## TODO
 
-```sh
-node desktop-macos/server.mjs
-```
+### Application
+- [ ] Hardware-test the latest browser controls, right-screen layout and native endpoint selection.
+- [ ] Standalone macOS application window, bundled runtime and helpers.
+- [ ] Device disconnect/reconnect and safe input ownership across browser and ENCDR.
+- [ ] Multiple native MIDI ports.
+- [ ] Project manager, import/export, backup and recovery.
+- [ ] Verify performance macros and scene morphing.
+- [ ] Measure outgoing MIDI timing under load.
+- [ ] Build, sign and package a distributable application.
 
-The existing WASM build can be reused; if absent run `bash desktop-macos/build-wasm.sh`. Keep using a disposable project for testing. Do not run both MIDI modes simultaneously.
+### Deferred ENCDR enhancements
+- [ ] Context-sensitive parameter names, values and units.
+- [ ] Left screen functionality.
+- [ ] Remaining four encoders and 4D navigation.
+- [ ] Light Guide and performance controls.
+- [ ] Configurable button mappings and encoder sensitivity.
+
+Use a disposable project for unverified changes.
