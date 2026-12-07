@@ -15,7 +15,7 @@ export class Runtime {
       host_millis:()=>Math.floor(us()/1000), host_micros:us,
       host_yield:()=>{onPoll(this);}, host_headless_boot:()=>+headless,
       host_audio_pending_us:()=>{const t=us();const n=Math.min(20000,Math.max(0,t-this.last));this.last+=n;return n},
-      host_display_dirty:()=>onFrame(this.frame()), host_log:a=>console.error(this.string(a)),
+      host_display_dirty:()=>onFrame(this.frame()), host_log:a=>fs.writeSync(2,this.string(a)+'\n'),
       host_input_button_mask:()=>this.buttons, host_input_encoder_button_mask:()=>this.encoderButtons,
       host_input_encoder_delta:i=>{const n=this.encoders[i]??0;this.encoders[i]=0;return n}, host_input_pointer_pop:()=>0,
       host_midi_in_pop:i=>this.input[i]?.shift()??-1, host_midi_out_push:(i,b)=>onMidi(i,b),
