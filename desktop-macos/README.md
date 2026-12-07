@@ -11,7 +11,7 @@ bash desktop-macos/app/build.sh
 open dist/MCL.app
 ```
 
-This builds an ad-hoc-signed local application containing the current WASM firmware, Node runtime, native MIDI helper and optional ENCDR companion. Use MCL_SKIP_ENCDR=1 to build without the keyboard helper. Existing projects and MIDI preferences are reused. Select and save MIDI endpoints in the panel, stop playback, then use Cmd+R to restart the engine. The application menu also offers an ENCDR toggle (restart required). A previous bundle is preserved as MCL.app.previous when rebuilding; rename or remove that backup before subsequent builds.
+This builds an ad-hoc-signed local application containing the current WASM firmware, Node runtime, native MIDI helper and optional ENCDR companion. Use MCL_SKIP_ENCDR=1 to build without the keyboard helper. Existing projects and MIDI preferences are reused. Select and save MIDI endpoints in the panel, stop playback, then use Cmd+R to restart the engine. The application menu also offers an ENCDR toggle (restart required). Previous bundles are preserved with unique timestamped .previous names.
 
 The build reuses an existing build_wasm/mcl.wasm; rebuild firmware separately if firmware sources changed. A Homebrew Node binary may still depend on installed dylibs; this is a local development bundle, not a dependency-free or notarized distribution. Native build, startup, shutdown and restart require macOS validation.
 
@@ -40,19 +40,34 @@ MCL_ENCDR=1 MCL_COREMIDI=auto node desktop-macos/server.mjs
 
 Keep NI background hardware services running. The right screen mirrors the OLED near its bottom; top buttons 5–8 are Save, Page, Shift/Menu, Load. Knobs 5–8 are MCL encoders, top buttons 1–4 their pushes. The left screen is reserved. The browser remains available with ASDF shortcuts and drag/scroll knobs.
 
+## Workspaces, backups and packaging
+
+The native Projects menu manages complete firmware storage roots (not individual firmware patterns). Existing data stays in the default data workspace; additional workspaces are stored under ~/Library/Application Support/MCL Desktop/workspaces. MIDI preferences are global. Save in firmware and stop playback before workspace operations. Copies are made with the engine stopped, and import/restore creates a separate workspace rather than overwriting the original. Clean engine shutdown creates a snapshot in the backups directory; abnormal shutdown leaves a marker and shows a warning at next launch. Backups contain saved disk data only and currently have no automatic retention policy.
+
+Build a local drag-to-Applications disk image with:
+
+```sh
+bash desktop-macos/app/package.sh
+```
+
+This is ad-hoc-signed local packaging, not a notarized or dependency-independent distribution.
+
 ## TODO
 
 ### Application
 - [ ] Hardware-test the latest browser controls, right-screen layout and native endpoint selection.
 - [x] Initial standalone macOS window and local bundle build script (implementation).
 - [ ] Validate native application startup, restart, shutdown and bundled helpers on macOS.
-- [ ] Device disconnect/reconnect and safe input ownership across browser and ENCDR.
+- [x] Device reconnect, connection indicators and separate input ownership (implementation).
+- [ ] Hardware-test reconnect and transport resynchronization.
 - [x] Three native MIDI ports and independent endpoint preferences (implementation).
 - [ ] Hardware-test simultaneous multi-port routing, clock selection and optional endpoints.
-- [ ] Project manager, import/export, backup and recovery.
+- [x] Workspace manager, import/export, stopped-engine backups and recovery warning (implementation).
+- [ ] Validate workspace operations on macOS, add backup retention and verify restoration.
 - [ ] Verify performance macros and scene morphing.
 - [ ] Measure outgoing MIDI timing under load.
-- [ ] Build, sign and package a distributable application.
+- [x] Local ad-hoc-signed DMG packaging (implementation).
+- [ ] Verify DMG build, bundle non-system runtime dependencies, Developer ID sign and notarize.
 
 ### Deferred ENCDR enhancements
 - [ ] Context-sensitive parameter names, values and units.
