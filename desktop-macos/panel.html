@@ -31,6 +31,7 @@ oled.onpointerdown=e=>{e.preventDefault();oled.focus();oled.setPointerCapture(e.
 oled.onpointermove=e=>{const t=performance.now();if(t-pointerLast<20)return;pointerLast=t;pointer(pointerActive?3:0,e,e.movementX,e.movementY)};
 oled.onpointerup=e=>{pointerActive=false;pointer(2,e)};
 oled.onpointercancel=e=>{pointerActive=false;pointer(6,e)};
+oled.onlostpointercapture=e=>{if(pointerActive){pointerActive=false;pointer(6,e)}};
 oled.onpointerleave=e=>{if(!pointerActive)pointer(6,e)};
 oled.ondblclick=e=>pointer(4,e);
 oled.oncontextmenu=e=>e.preventDefault();
@@ -60,10 +61,10 @@ window.addEventListener('keyup',e=>{
   e.preventDefault();functionButtons.get(key).classList.remove('held');
   send({type:'button',id:entry[0],down:false});
 });
-function releaseAll(){navHeld.clear();heldKeys.clear();for(const b of functionButtons.values())b.classList.remove('held');send({type:'release'})}
+function releaseAll(){if(pointerActive){pointerActive=false;send({type:'pointer',kind:6,buttons:0,modifiers:0,x:0,y:0,dx:0,dy:0})}navHeld.clear();heldKeys.clear();for(const b of functionButtons.values())b.classList.remove('held');send({type:'release'})}
 window.addEventListener('blur',releaseAll);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseAll()});
-const parsers=Array.from({length:3},(_,i)=>new MidiStream(bytes=>{try{record('tx',i,bytes);outputs[i]?.send(bytes)}catch(e){$('status').textContent=String(e)}}));const events=new EventSource('/events?token='+token);events.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='frame'){for(let i=0;i<8192;i++){const on=m.bytes[i>>3]&(128>>(i&7));const k=i*4;image.data[k]=on?190:15;image.data[k+1]=on?255:24;image.data[k+2]=on?180:15;image.data[k+3]=255}ctx.putImageData(image,0,0)}else if(m.type==='midiByte')parsers[m.port]?.push(m.byte);else if(m.type==='surfaceState'){}else if(m.type==='encoderValues'){m.values.forEach((v,i)=>{if(v<=127)knobs[i]?.style.setProperty('--angle',(-135+270*v/127)+'deg')})}else $('status').textContent=m.message||m.type};events.onerror=()=>$('status').textContent='Host disconnected';
+const parsers=Array.from({length:3},(_,i)=>new MidiStream(bytes=>{try{record('tx',i,bytes);outputs[i]?.send(bytes)}catch(e){$('status').textContent=String(e)}}));const events=new EventSource('/events?token='+token);events.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='frame'){for(let i=0;i<8192;i++){const on=m.bytes[i>>3]&(128>>(i&7));const k=i*4;image.data[k]=on?190:15;image.data[k+1]=on?255:24;image.data[k+2]=on?180:15;image.data[k+3]=255}ctx.putImageData(image,0,0)}else if(m.type==='midiByte')parsers[m.port]?.push(m.byte);else if(m.type==='surfaceState'){}else if(m.type==='encoderValues'){m.values.forEach((v,i)=>{if(v<=127)knobs[i]?.style.setProperty('--angle',(-135+270*v/127)+'deg')})}else $('status').textContent=m.message||m.type};events.onerror=()=>{releaseAll();$('status').textContent='Host disconnected'};
 const connectionStates=$('connectionStates');
 const connectionLabels={connected:'Connected',waiting:'Waiting',connecting:'Connecting',disabled:'Disabled',released:'Released to NI',unavailable:'Unavailable',offline:'Host offline'};
 function renderConnections(states,controller){
