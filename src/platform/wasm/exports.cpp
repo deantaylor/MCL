@@ -65,7 +65,7 @@ extern volatile uint16_t g_clock_minutes;
 
 // ABI version. Bump major when removing/renaming/changing signatures.
 static constexpr uint16_t MCL_ABI_MAJOR = 1;
-static constexpr uint16_t MCL_ABI_MINOR = 12;
+static constexpr uint16_t MCL_ABI_MINOR = 13;
 
 static uint32_t s_timer1_remainder_us = 0;
 static uint32_t s_timer2_remainder_us = 0;
@@ -704,7 +704,7 @@ extern "C" uint32_t mcl_surface_right_labels(void) {
     d.setCursor(68,1);d.print("MENU");
     d.setCursor(100,1);d.print("LOAD");
     d.setCursor(10,11);d.print("NO");
-    d.setCursor(68,11);d.print("SHIFT");
+    d.setCursor(65,11);d.print("SHIFT");
     d.setCursor(103,11);d.print("YES");
     return (uint32_t)(uintptr_t)d.getBuffer();
 }
