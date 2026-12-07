@@ -2,6 +2,19 @@
 
 The original MCL firmware runs in a Node WebAssembly worker with a localhost hardware-style panel. User hardware testing on Machinedrum X20 verified enhanced mode, navigation, sequencing, transport, parameter locks, stable displayed tempo, playhead alignment, grid save/load, live pattern transitions and project persistence. Basic ENCDR operation was also reported working. Performance morphing and quantitative MIDI output timing remain unverified.
 
+## Native MCL.app (local development build)
+
+Stop any running MCL server first. From the repository root:
+
+```sh
+bash desktop-macos/app/build.sh
+open dist/MCL.app
+```
+
+This builds an ad-hoc-signed local application containing the current WASM firmware, Node runtime, native MIDI helper and optional ENCDR companion. Use MCL_SKIP_ENCDR=1 to build without the keyboard helper. Existing projects and MIDI preferences are reused. Select and save MIDI endpoints in the panel, stop playback, then use Cmd+R to restart the engine. The application menu also offers an ENCDR toggle (restart required). A previous bundle is preserved as MCL.app.previous when rebuilding; rename or remove that backup before subsequent builds.
+
+The build reuses an existing build_wasm/mcl.wasm; rebuild firmware separately if firmware sources changed. A Homebrew Node binary may still depend on installed dylibs; this is a local development bundle, not a dependency-free or notarized distribution. Native build, startup, shutdown and restart require macOS validation.
+
 ## Build and launch
 
 From the repository root, with Node and Xcode command line tools installed:
@@ -31,7 +44,8 @@ Keep NI background hardware services running. The right screen mirrors the OLED 
 
 ### Application
 - [ ] Hardware-test the latest browser controls, right-screen layout and native endpoint selection.
-- [ ] Standalone macOS application window, bundled runtime and helpers.
+- [x] Initial standalone macOS window and local bundle build script (implementation).
+- [ ] Validate native application startup, restart, shutdown and bundled helpers on macOS.
 - [ ] Device disconnect/reconnect and safe input ownership across browser and ENCDR.
 - [ ] Multiple native MIDI ports.
 - [ ] Project manager, import/export, backup and recovery.
