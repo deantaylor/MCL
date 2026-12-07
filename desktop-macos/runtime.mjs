@@ -18,7 +18,7 @@ export class Runtime {
       host_display_dirty:()=>onFrame(this.frame()), host_log:a=>fs.writeSync(2,this.string(a)+'\n'),
       host_input_button_mask:()=>this.buttons, host_input_encoder_button_mask:()=>this.encoderButtons,
       host_input_encoder_delta:i=>{const n=this.encoders[i]??0;this.encoders[i]=0;return n}, host_input_pointer_pop:()=>0,
-      host_midi_in_pop:i=>this.input[i]?.shift()??-1, host_midi_out_push:(i,b)=>onMidi(i,b),
+      host_midi_in_pop:i=>{const b=this.input[i]?.shift();this.midiStamp=b?.stamp??-1;return b?.byte??-1}, host_midi_in_timestamp:()=>this.midiStamp??-1, host_midi_out_push:(i,b)=>onMidi(i,b),
       host_malloc:n=>this.allocate(n),host_free:a=>this.release(a),host_realloc:(a,n)=>this.reallocate(a,n),
       host_fs_open:guarded((a,m)=>{const C=fs.constants;let flags=(m&3)===3?C.O_RDWR:(m&2)?C.O_WRONLY:C.O_RDONLY;if(m&4)flags|=C.O_CREAT;if(m&8)flags|=C.O_EXCL;if(m&16)flags|=C.O_APPEND;if(m&32)flags|=C.O_TRUNC;const fd=fs.openSync(p(a),flags,0o600);const id=this.next++;this.files.set(id,{fd,pos:(m&16)?fs.fstatSync(fd).size:0,append:!!(m&16)});return id}),
       host_fs_close:guarded(id=>{fs.closeSync(file(id).fd);this.files.delete(id);return 0}),
