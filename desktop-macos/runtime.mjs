@@ -37,7 +37,7 @@ export class Runtime {
     this.instance=new WebAssembly.Instance(new WebAssembly.Module(wasm),{env});this.e=this.instance.exports;
     this.heap=this.e.memory.buffer.byteLength; this.e.__wasm_call_ctors?.();
     if((this.e.mcl_abi_version()>>>16)!==1)throw Error('Unsupported MCL ABI');
-    this.e.mcl_setup();
+    try { this.e.mcl_setup(); } catch(e) { this.close(); throw e; }
   }
   bytes(a,n){return new Uint8Array(this.e.memory.buffer,a>>>0,n)}
   string(a){const b=new Uint8Array(this.e.memory.buffer);let end=b.indexOf(0,a>>>0);if(end<0)throw Error('Unterminated string');return Buffer.from(b.subarray(a>>>0,end)).toString()}
@@ -47,5 +47,5 @@ export class Runtime {
   reallocate(a,n){if(!a)return this.allocate(n);if(!n){this.release(a);return 0}const old=this.allocations.get(a);if(!old)return 0;const b=this.allocate(n);if(b){this.bytes(b,Math.min(n,old)).set(this.bytes(a,Math.min(n,old)));this.release(a)}return b}
   frame(){return this.bytes(this.e.mcl_framebuffer_offset(),this.e.mcl_framebuffer_stride()*this.e.mcl_framebuffer_height()).slice()}
   tick(){this.e.mcl_tick_gui();if(!this.firstTickDone){this.last=Math.floor((performance.now()-this.start)*1000);this.firstTickDone=true}}
-  close(){for(const f of this.files.values())fs.closeSync(f.fd);this.files.clear();this.dirs.clear()}
+  close(){let error;for(const f of this.files.values()){try{fs.closeSync(f.fd)}catch(e){error??=e}}this.files.clear();this.dirs.clear();if(error)throw error}
 }
