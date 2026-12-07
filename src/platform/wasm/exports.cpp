@@ -22,6 +22,7 @@
 #include "Arrangement/MCLArrangement.h"
 #include "Sequencer/MCLSeq.h"
 #include "GUI/Pages/Grid/GridPages.h"
+#include "GUI/Pages/CommonPages.h"
 #include "GUI/Pages/Grid/GridIOPage.h"
 #include "KeyInterface.h"
 #include "NoteInterface.h"
@@ -61,7 +62,7 @@ extern volatile uint16_t g_clock_minutes;
 
 // ABI version. Bump major when removing/renaming/changing signatures.
 static constexpr uint16_t MCL_ABI_MAJOR = 1;
-static constexpr uint16_t MCL_ABI_MINOR = 11;
+static constexpr uint16_t MCL_ABI_MINOR = 12;
 
 static uint32_t s_timer1_remainder_us = 0;
 static uint32_t s_timer2_remainder_us = 0;
@@ -586,6 +587,37 @@ extern "C" uint32_t mcl_panel_encoder_values(void) {
         packed |= value << (i * 8u);
     }
     return packed;
+}
+
+// Dedicated performance controls for desktop control surfaces.
+extern "C" uint32_t mcl_perf_values(void) {
+    uint32_t packed = 0;
+    for (uint8_t i=0;i<4;i++) {
+        auto* e=perf_page.perf_encoders[i];
+        int v=e?e->cur:255;
+        packed |= (uint32_t)(v<0?0:v>127?(e?127:255):v) << (8*i);
+    }
+    return packed;
+}
+extern "C" uint32_t mcl_perf_name_offset(int32_t idx) {
+    if(idx<0 || idx>=4 || !perf_page.perf_encoders[idx]) return 0;
+    return (uint32_t)(uintptr_t)perf_page.perf_encoders[idx]->name;
+}
+extern "C" void mcl_perf_delta(int32_t idx,int32_t delta) {
+    if(idx<0 || idx>=4 || !perf_page.perf_encoders[idx]) return;
+    auto* e=perf_page.perf_encoders[idx];
+    if(delta>127)delta=127;
+    if(delta<-127)delta=-127;
+    int v=e->cur+delta;
+    v=v<0?0:v>127?127:v;
+    if(v==e->cur)return;
+    e->cur=v;
+    e->old=v;
+    perf_page.send_perf_encoder(idx);
+    if(mcl.currentPage()==PERF_PAGE_0)perf_page.config_encoders();
+}
+extern "C" void mcl_perf_open(void) {
+    if(mcl.currentPage()!=PERF_PAGE_0)mcl.setPage(PERF_PAGE_0);
 }
 
 // ---- MIDI bridge ---------------------------------------------------------
