@@ -45,11 +45,11 @@ for f in "${MCL_CPP[@]}" "${MCL_C[@]}" "${DESKTOP_COMMON_CPP[@]}" "${WASM_CPP[@]
   objects+=("$obj")
   "$CXX" "${COMMON_FLAGS[@]}" "${CXX_FLAGS[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" -x c++ -c "$f" -o "$obj" & pids+=("$!")
   if [ "${#pids[@]}" -ge "${MCL_WASM_JOBS:-4}" ]; then
-    for pid in "${pids[@]}"; do wait "$pid"; done
+    for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
     pids=()
   fi
 done
-for pid in "${pids[@]}"; do wait "$pid"; done
+for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
 "$CXX" --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--export-memory -Wl,-z,stack-size="$WASM_STACK_SIZE" @"$ABI_LINKER_RSP" -Wl,--allow-undefined -o "$WASM" "${objects[@]}"
 ''' + s[b:]
 pathlib.Path(sys.argv[1]).write_text(s)
