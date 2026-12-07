@@ -15,6 +15,34 @@ fn blit(p:&mut [u8],frame:&[u8],x0:usize,y0:usize,scale:usize,rows:usize){
         }}
     }}
 }
+// Header cells follow the four physical buttons, not the centred OLED.
+fn header(p:&mut [u8],frame:&[u8],first_row:usize,rows:usize){
+    if frame.len()!=1024{return}
+    const SCALE:usize=2;
+    for cell in 0..4 {
+        let start=cell*32;
+        // Centre each label independently inside its 120px hardware column.
+        for row in (0..rows).step_by(10) {
+            let count=(rows-row).min(10);
+            let mut lo=32;let mut hi=0;
+            for y in 0..count{for x in 0..32{
+                let sx=start+x;
+                if frame[(first_row+row+y)*16+sx/8]&(128>>(sx%8))!=0{lo=lo.min(x);hi=hi.max(x);}
+            }}
+            if lo==32{continue}
+            let x0=cell*120+(120-(hi-lo+1)*SCALE)/2;
+            for y in 0..count{for x in lo..=hi{
+                let sx=start+x;
+                if frame[(first_row+row+y)*16+sx/8]&(128>>(sx%8))==0{continue}
+                for dy in 0..SCALE{for dx in 0..SCALE{
+                    let xx=x0+(x-lo)*SCALE+dx;let yy=5+(row+y)*SCALE+dy;
+                    let k=(yy*480+xx)*4;
+                    p[k..k+4].copy_from_slice(&[190,255,180,255]);
+                }}
+            }}
+        }
+    }
+}
 fn clear(p:&mut [u8]){for pixel in p.chunks_exact_mut(4){pixel.copy_from_slice(&[15,24,15,255]);}}
 fn rotary(i:usize,delta:i32,mode:usize,bank:usize){
     let (kind,idx)=if i>4{("encoder",i-5)}else if mode==0{("perfDelta",i-1)}else{("mixerDelta",bank*4+i-1)};
@@ -123,12 +151,12 @@ fn main() {
         }}
         if owned && dirty && encdr.screen_backlog(id)<2 {
             clear(&mut pixels);
-            blit(&mut pixels,&right_labels,48,5,3,20);
+            header(&mut pixels,&right_labels,0,20);
             blit(&mut pixels,&frame,48,72,3,64);
             encdr.submit_screen(id,"right",&pixels);
             dirty=false;
         }
-        if owned && left_dirty && encdr.screen_backlog(id)<2 {clear(&mut left_pixels);if let Some(f)=left_frames.get(if mode==0{0}else{bank+1}){blit(&mut left_pixels,f,48,5,3,64);}encdr.submit_screen(id,"left",&left_pixels);left_dirty=false;}
+        if owned && left_dirty && encdr.screen_backlog(id)<2 {clear(&mut left_pixels);if let Some(f)=left_frames.get(if mode==0{0}else{bank+1}){header(&mut left_pixels,f,48,9);blit(&mut left_pixels,f,48,72,3,40);let x=mode*120;for y in 25..27{for xx in x+12..x+108{let k=(y*480+xx)*4;left_pixels[k..k+4].copy_from_slice(&[190,255,180,255]);}}}encdr.submit_screen(id,"left",&left_pixels);left_dirty=false;}
         if owned && guide_dirty {
             let count=if std::env::var("MCL_ENCDR_KEYS").as_deref()==Ok("61"){61}else{49};
             let mut strip=vec![0u8;count];
