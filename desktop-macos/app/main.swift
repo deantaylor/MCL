@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import Darwin
 
 final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
     private var window: NSWindow!
@@ -99,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
     private func workspaceOperation(_ body: () throws -> Void) {
         guard confirmedWorkspaceStop() else { return }
         let wasRunning = host?.isRunning == true
-        stop()
+        guard stop() else { return }
         do { if !wasRunning { try projects.snapshot() }; try body() } catch { projectError(error) }
         if wasRunning { start() }
     }
@@ -160,7 +161,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         alert.addButton(withTitle: "Restart")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        stop()
+        guard stop() else { return }
         start()
     }
     private struct Endpoint {
@@ -210,7 +211,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        stop()
+        guard stop() else { return }
         configureMIDI()
     }
     private func configureMIDI() {
@@ -393,7 +394,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             alert.addButton(withTitle: "Retry MIDI setup")
             alert.addButton(withTitle: "Quit")
             if alert.runModal() == .alertFirstButtonReturn {
-                stop()
+                guard stop() else { return }
                 configureMIDI()
             } else { NSApp.terminate(nil) }
             return
@@ -414,14 +415,28 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             decisionHandler(.allow)
         } else { decisionHandler(.cancel) }
     }
-    private func stop() {
+    @discardableResult private func stop() -> Bool {
         generation += 1
+        // Keep draining pipes during shutdown; disabling readers first can block the child.
+        if hostLaunched, let p = host, p.isRunning {
+            p.interrupt()
+            let deadline = Date().addingTimeInterval(5)
+            while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+            if p.isRunning {
+                trace("Engine shutdown timed out; terminating")
+                p.terminate()
+                let limit = Date().addingTimeInterval(2)
+                while p.isRunning && Date() < limit { Thread.sleep(forTimeInterval: 0.02) }
+            }
+            if p.isRunning {
+                Darwin.kill(p.processIdentifier, SIGKILL)
+                let limit = Date().addingTimeInterval(2)
+                while p.isRunning && Date() < limit { Thread.sleep(forTimeInterval: 0.02) }
+            }
+            if p.isRunning { trace("Engine still running; refusing workspace operation"); return false }
+        }
         stdout?.fileHandleForReading.readabilityHandler = nil
         stderr?.fileHandleForReading.readabilityHandler = nil
-        if let p = host, p.isRunning {
-            p.interrupt()
-            p.waitUntilExit()
-        }
         if hostLaunched, let p = host, p.isRunning == false, p.terminationReason == .exit, p.terminationStatus == 0 {
             do { try projects.snapshot(); try projects.markClean() } catch { NSLog("Workspace backup failed: %@", error.localizedDescription) }
         }
@@ -429,6 +444,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         hostLaunched = false
         stdout = nil
         stderr = nil
+        return true
     }
     // Closing a startup NSAlert must never terminate the application.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
