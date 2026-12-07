@@ -1,0 +1,8 @@
+[package]
+name = "mcl-encdr"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+encdr = { git = "https://github.com/RufusIbiza/Encdr.git", rev = "4655ee58724dcc9bd63337c742151f81fb96eff6", default-features = false }
+serde_json = "1"
