@@ -66,7 +66,11 @@ void FXPage::loop() {
     }
   }
 }
+#if defined(PLATFORM_WASM)
 void FXPage::display() { draw_view(page_mode, false); }
+#else
+void FXPage::display() {
+#endif
 
 #if defined(PLATFORM_WASM)
 void FXPage::draw_surface(uint8_t bank) { draw_view(bank != 0, true); }
@@ -80,7 +84,9 @@ void FXPage::surface_delta(uint8_t index, int32_t delta) {
 }
 #endif
 
+#if defined(PLATFORM_WASM)
 void FXPage::draw_view(bool bank, bool live_values) {
+#endif
 
   char str[4];
   PGM_P param_name = NULL;
@@ -95,7 +101,11 @@ void FXPage::draw_view(bool bank, bool live_values) {
   mcl_gui.draw_knob_frame();
 
   for (uint8_t i = 0; i < GUI_NUM_ENCODERS; i++) {
+    #if defined(PLATFORM_WASM)
     uint8_t n = i + ((bank ? 1 : 0) * GUI_NUM_ENCODERS);
+#else
+    uint8_t n = i + ((page_mode ? 1 : 0) * GUI_NUM_ENCODERS);
+#endif
 
     uint8_t fx_param = params[n].param;
     uint8_t fx_type = params[n].type;
@@ -103,17 +113,24 @@ void FXPage::draw_view(bool bank, bool live_values) {
     strncpy(str, param_name, 4);
     str[3] = '\0';
 
+#if defined(PLATFORM_WASM)
     if(live_values) {
       mcl_gui.draw_light_encoder(MCLGUI::knob_x0 + i * MCLGUI::knob_w + 7, 6,
                                  MD.kit.get_fx_param(fx_type, fx_param), str, false, false, false);
-    } else mcl_gui.draw_knob(i, encoders[i], str, false, false);
+    } else
+#endif
+    mcl_gui.draw_knob(i, encoders[i], str, false, false);
     //  mcl_gui.draw_light_encoder(30 + 20 * i, 18, encoders[i], str);
   }
   oled_font_small();
   const char *info1;
   ;
   const char *info2;
+#if defined(PLATFORM_WASM)
   if (bank) {
+#else
+  if (page_mode) {
+#endif
     info1 = "FX A";
   } else {
     info1 = "FX B";
