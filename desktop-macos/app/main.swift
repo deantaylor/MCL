@@ -5,12 +5,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
     private var window: NSWindow!
     private var web: WKWebView!
     private var host: Process?
+    private var hostLaunched = false
     private var stdout: Pipe?
     private var stderr: Pipe?
     private var origin: URL?
     private var pending = Data()
     private var generation = 0
     private var quitting = false
+    private var midiConfirmed = false
     private var lastError = ""
     private let resources = Bundle.main.resourceURL!
     private lazy var projects = ProjectStore(base: prefsURL.deletingLastPathComponent())
@@ -49,7 +51,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
 
         web = WKWebView(frame: .zero)
         web.navigationDelegate = self
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 900),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 650),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "MCL Desktop"
@@ -57,7 +59,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         window.contentView = web
         window.delegate = self
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        // Keep the main panel hidden until MIDI setup has been accepted.
         NSApp.activate(ignoringOtherApps: true)
         do {
             try projects.prepare()
@@ -194,7 +196,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         configureMIDI()
     }
     private func configureMIDI() {
-        web.loadHTMLString("<h2>MCL MIDI setup</h2><p>Select the Machinedrum input and output before starting.</p>", baseURL: nil)
+        midiConfirmed = false
+        window.orderOut(nil)
         while true {
             var devices: [Endpoint] = []
             var errorText: String?
@@ -262,6 +265,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 let prefs = ["ports": ports]
                 try FileManager.default.createDirectory(at: prefsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONSerialization.data(withJSONObject: prefs).write(to: prefsURL, options: .atomic)
+                midiConfirmed = true
                 start()
                 return
             } catch {
@@ -270,12 +274,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         }
     }
     private func start() {
+        guard midiConfirmed else { configureMIDI(); return }
         generation += 1
         let current = generation
         pending = Data()
         lastError = ""
         origin = nil
-        web.loadHTMLString("<h2>Starting MCL…</h2>", baseURL: nil)
+        window.orderOut(nil)
         let p = Process()
         let out = Pipe(), err = Pipe()
         p.executableURL = resources.appendingPathComponent("node")
@@ -293,6 +298,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         p.standardError = err
         p.standardInput = FileHandle.nullDevice
         host = p
+        hostLaunched = false
         stdout = out
         stderr = err
         out.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -316,7 +322,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 self.showError("MCL engine exited (\(process.terminationStatus)).\n" + self.lastError)
             }
         }
-        do { try p.run() } catch { showError("Could not launch engine: \(error)") }
+        do { try p.run(); hostLaunched = true } catch { showError("Could not launch engine: \(error)") }
     }
     private func consume(_ data: Data, generation current: Int) {
         guard generation == current else { return }
@@ -334,8 +340,26 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         if pending.count > 65536 { pending.removeAll() }
     }
     private func showError(_ message: String) {
+        if !window.isVisible {
+            let alert = NSAlert()
+            alert.messageText = "MCL could not start"
+            alert.informativeText = message
+            alert.addButton(withTitle: "Retry MIDI setup")
+            alert.addButton(withTitle: "Quit")
+            if alert.runModal() == .alertFirstButtonReturn {
+                stop()
+                configureMIDI()
+            } else { NSApp.terminate(nil) }
+            return
+        }
         let escaped = message.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
         web.loadHTMLString("<h2>MCL could not start</h2><pre>\(escaped)</pre><p>Use MCL → Restart MCL Engine to retry.</p>", baseURL: nil)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard midiConfirmed, let url = webView.url, let origin = origin,
+              url.scheme == origin.scheme, url.host == origin.host,
+              url.port == origin.port else { return }
+        window.makeKeyAndOrderFront(nil)
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
@@ -351,10 +375,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             p.interrupt()
             p.waitUntilExit()
         }
-        if let p = host, p.isRunning == false, p.terminationReason == .exit, p.terminationStatus == 0 {
+        if hostLaunched, let p = host, p.isRunning == false, p.terminationReason == .exit, p.terminationStatus == 0 {
             do { try projects.snapshot(); try projects.markClean() } catch { NSLog("Workspace backup failed: %@", error.localizedDescription) }
         }
         host = nil
+        hostLaunched = false
         stdout = nil
         stderr = nil
     }
