@@ -17,9 +17,17 @@ function normalizePrefs(p){
 function readMidiPrefs(){try{return normalizePrefs(JSON.parse(fs.readFileSync(midiPrefs,'utf8')))}catch{return null}}
 async function listMidi(){const {stdout}=await promisify(execFile)(bridge,['--list-ids'],{timeout:3000,maxBuffer:1024*1024});return stdout.split('\n').flatMap(line=>{const m=/^(IN|OUT) (-?\d+) ([0-9a-f]*)$/.exec(line);return m&&validId(Number(m[2]))?[{direction:m[1],id:Number(m[2]),name:Buffer.from(m[3],'hex').toString('utf8')}]:[]})}
 const activeMidi=[null,null,null];
+const readyMidi=[false,false,false];
+const midiState=['disabled','disabled','disabled'];
+let shuttingDown=false;
+const desiredMidi=autoMidi?readMidiPrefs()?.ports??[]:[];
+const nativeParsers=Array.from({length:3},(_,port)=>new MidiStream(bytes=>{const child=native[port];if(!readyMidi[port]||!child?.stdin.writable)return;if(child.stdin.writableLength>65536){disconnectNative(port,'Output congestion');return}child.stdin.write(Buffer.from(bytes).toString('hex')+'\n')}));
+function disconnectNative(port,reason){const child=native[port];native[port]=null;readyMidi[port]=false;activeMidi[port]=null;nativeParsers[port].reset();midiState[port]=shuttingDown?'disabled':'waiting';if(child)child.kill();console.log('MIDI port '+(port+1)+': '+reason);}
+
 function connectNative(port,args,selection=null){
-  const child=spawn(bridge,args,{stdio:['pipe','pipe','inherit']});native[port]=child;activeMidi[port]=selection;
-  function failed(reason){if(native[port]!==child)return;console.error('CoreMIDI port '+(port+1)+':',reason);native[port]=null;activeMidi[port]=null;if(!autoMidi)process.exit(1)}
+  const child=spawn(bridge,args,{stdio:['pipe','pipe','inherit']});native[port]=child;readyMidi[port]=false;midiState[port]='connecting';nativeParsers[port].reset();
+  const timeout=setTimeout(()=>{if(native[port]===child&&!readyMidi[port]){disconnectNative(port,'Bridge startup timed out');if(!autoMidi&&!shuttingDown)process.exit(1)}},5000);
+  function failed(reason){clearTimeout(timeout);if(native[port]!==child)return;disconnectNative(port,reason);if(!autoMidi&&!shuttingDown)process.exit(1)}
   child.on('error',e=>failed(e.message));
   child.on('exit',code=>failed('exited '+code));
   child.stdin.on('error',e=>{failed(e.message);child.kill()});
@@ -39,6 +47,9 @@ function connectNative(port,args,selection=null){
     lastClock=stamp;
   }
   createInterface({input:child.stdout}).on('line',line=>{
+    if(native[port]!==child||shuttingDown)return;
+    if(line==='READY'){clearTimeout(timeout);nativeParsers[port].reset();readyMidi[port]=true;activeMidi[port]=selection;midiState[port]='connected';console.log('MIDI port '+(port+1)+' connected');return}
+    if(!readyMidi[port])return;
     const match=/^(\d+) ([0-9a-f]+)$/.exec(line);
     if(!match||match[2].length%2)return;
     const bytes=Array.from(Buffer.from(match[2],'hex'));
@@ -46,24 +57,31 @@ function connectNative(port,args,selection=null){
     worker.postMessage({type:'midi',port,bytes,timestampNs:match[1]});
   });
 }
+let scanInProgress=false;
+async function reconcileMidi(){
+  if(shuttingDown||scanInProgress||!desiredMidi.length)return;
+  scanInProgress=true;
+  try{
+    const devices=await listMidi();
+    if(shuttingDown)return;
+    for(const [port,p] of desiredMidi.entries()){
+      if(p.input===null&&p.output===null)continue;
+      const available=['input','output'].every(k=>p[k]===null||devices.some(d=>d.direction===(k==='input'?'IN':'OUT')&&d.id===p[k]));
+      if(!available){if(native[port])disconnectNative(port,'Endpoint offline');else midiState[port]='waiting';continue}
+      if(!native[port])connectNative(port,['--uid',String(p.input??'none'),String(p.output??'none')],p);
+    }
+  }catch(e){console.error('CoreMIDI discovery:',e.message)}finally{scanInProgress=false}
+}
+let midiTimer=null;
 if(autoMidi){
-  const saved=readMidiPrefs();
-  if(saved){
-    try{
-      const devices=await listMidi();
-      for(const [port,p] of saved.ports.entries()){
-        if(p.input===null&&p.output===null)continue;
-        if(!['input','output'].every(k=>p[k]===null||devices.some(d=>d.direction===(k==='input'?'IN':'OUT')&&d.id===p[k]))){console.error('Saved MIDI endpoints unavailable for port '+(port+1));continue}
-        connectNative(port,['--uid',String(p.input??'none'),String(p.output??'none')],p);
-      }
-    }catch(e){console.error('CoreMIDI listing:',e.message)}
-  }
+  await reconcileMidi();
+  midiTimer=setInterval(reconcileMidi,2500);
 }else if(nativeMode){
   const indices=nativeMode.split(',');
   if(indices.length!==2||indices.some(x=>!/^\d+$/.test(x))){console.error('Set MCL_COREMIDI=inputIndex,outputIndex or auto');worker.terminate();process.exit(1)}
   connectNative(0,indices);
 }
-const nativeParsers=Array.from({length:3},(_,port)=>new MidiStream(bytes=>{const child=native[port];if(child?.stdin.writable)child.stdin.write(Buffer.from(bytes).toString('hex')+'\n')}));
+
 let controller=null;
 if(process.env.MCL_ENCDR==='1'){
   controller=spawn(path.join(here,'encdr/target/release/mcl-encdr'),[],{stdio:['pipe','pipe','inherit']});
@@ -81,9 +99,10 @@ if(process.env.MCL_ENCDR==='1'){
     }catch{}
   });
 }
-let client=null,frame=null,status={type:'status',message:'Starting firmware'};function send(m){if(client&&!client.destroyed)client.write('data: '+JSON.stringify(m)+'\n\n')};worker.on('message',m=>{if(nativeMode&&m.type==='midiByte')nativeParsers[m.port]?.push(m.byte);if(m.type==='frame'){m.bytes=Array.from(m.bytes);frame=m;if(controller?.stdin.writable&&!controller.stdin.writableNeedDrain)controller.stdin.write(JSON.stringify(m.bytes)+'\n')}else if(m.type==='encoderValues'){if(controller?.stdin.writable&&!controller.stdin.writableNeedDrain)controller.stdin.write(JSON.stringify(m)+'\n')}else if(m.type==='ready'||m.type==='error')status=m;send(m)});worker.on('error',e=>{status={type:'error',message:String(e)};send(status)});
+let client=null,frame=null,status={type:'status',message:'Starting firmware'};function send(m){if(client&&!client.destroyed)client.write('data: '+JSON.stringify(m)+'\n\n')};worker.on('message',m=>{if(nativeMode&&m.type==='midiByte'&&readyMidi[m.port])nativeParsers[m.port]?.push(m.byte);if(m.type==='frame'){m.bytes=Array.from(m.bytes);frame=m;if(controller?.stdin.writable&&!controller.stdin.writableNeedDrain)controller.stdin.write(JSON.stringify(m.bytes)+'\n')}else if(m.type==='encoderValues'){if(controller?.stdin.writable&&!controller.stdin.writableNeedDrain)controller.stdin.write(JSON.stringify(m)+'\n')}else if(m.type==='ready'||m.type==='error')status=m;send(m)});worker.on('error',e=>{status={type:'error',message:String(e)};send(status)});
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0.0.1');if(autoMidi&&req.headers['x-mcl-token']===token&&u.pathname==='/native-midi'){
   const json=(code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value))};
-  if(req.method==='GET'){listMidi().then(devices=>json(200,{devices,saved:readMidiPrefs(),active:activeMidi})).catch(e=>json(503,{error:e.message}));return}
+  if(req.method==='GET'){listMidi().then(devices=>json(200,{devices,saved:readMidiPrefs(),active:activeMidi,states:midiState})).catch(e=>json(503,{error:e.message}));return}
   if(req.method==='POST'){let body='';req.on('data',b=>{body+=b;if(body.length>4096)req.destroy()});req.on('end',async()=>{try{const p=normalizePrefs(JSON.parse(body));const devices=await listMidi();if(p.ports.some(port=>!['input','output'].every(k=>port[k]===null||devices.some(d=>d.direction===(k==='input'?'IN':'OUT')&&d.id===port[k]))))throw Error('MIDI endpoint unavailable; refresh list');fs.mkdirSync(path.dirname(midiPrefs),{recursive:true});const tmp=midiPrefs+'.'+randomBytes(8).toString('hex');fs.writeFileSync(tmp,JSON.stringify(p),{mode:0o600});fs.renameSync(tmp,midiPrefs);json(200,{restartRequired:true})}catch(e){json(400,{error:e.message})}});return}
-}if(req.method==='GET'&&u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(fs.readFileSync(path.join(here,'panel.html'),'utf8').replace('__TOKEN__',token).replace('__NATIVE__',nativeMode?'true':'false'));return}if(req.method==='GET'&&u.pathname==='/midi-stream.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fs.readFileSync(path.join(here,'midi-stream.mjs')));return}if(req.method==='GET'&&u.pathname==='/events'&&u.searchParams.get('token')===token){if(client){client.end();worker.postMessage({type:'release'})}client=res;res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});send(status);if(frame)send(frame);res.on('close',()=>{if(client===res){client=null;worker.postMessage({type:'release'})}});return}if(req.method==='POST'&&u.pathname==='/input'&&req.headers['x-mcl-token']===token){let body='';req.on('data',b=>{body+=b;if(body.length>300000)req.destroy()});req.on('end',()=>{try{const m=JSON.parse(body);if(!['button','encoder','encoderButton','release','midi'].includes(m.type))throw Error();if(!(nativeMode&&m.type==='midi'))worker.postMessage(m);res.writeHead(204);res.end()}catch{res.writeHead(400);res.end()}});return}res.writeHead(404);res.end()});server.listen(0,'127.0.0.1',()=>console.log('Open http://127.0.0.1:'+server.address().port));process.on('SIGINT',()=>{controller?.stdin.end();for(const child of native)child?.kill();worker.postMessage({type:'stop'});server.close();setTimeout(()=>process.exit(),200)});
+}if(req.method==='GET'&&u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(fs.readFileSync(path.join(here,'panel.html'),'utf8').replace('__TOKEN__',token).replace('__NATIVE__',nativeMode?'true':'false'));return}if(req.method==='GET'&&u.pathname==='/midi-stream.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fs.readFileSync(path.join(here,'midi-stream.mjs')));return}if(req.method==='GET'&&u.pathname==='/events'&&u.searchParams.get('token')===token){if(client){client.end();worker.postMessage({type:'release'})}client=res;res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});send(status);if(frame)send(frame);res.on('close',()=>{if(client===res){client=null;worker.postMessage({type:'release'})}});return}if(req.method==='POST'&&u.pathname==='/input'&&req.headers['x-mcl-token']===token){let body='';req.on('data',b=>{body+=b;if(body.length>300000)req.destroy()});req.on('end',()=>{try{const m=JSON.parse(body);if(!['button','encoder','encoderButton','release','midi'].includes(m.type))throw Error();if(!(nativeMode&&m.type==='midi'))worker.postMessage(m);res.writeHead(204);res.end()}catch{res.writeHead(400);res.end()}});return}res.writeHead(404);res.end()});server.listen(0,'127.0.0.1',()=>console.log('Open http://127.0.0.1:'+server.address().port));function shutdown(){if(shuttingDown)return;shuttingDown=true;clearInterval(midiTimer);controller?.stdin.end();for(let i=0;i<3;i++)disconnectNative(i,'Shutdown');worker.postMessage({type:'stop'});server.close();setTimeout(()=>process.exit(),200)}
+process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
