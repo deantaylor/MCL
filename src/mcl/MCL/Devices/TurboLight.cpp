@@ -40,9 +40,10 @@ void TurboLight::set_speed(uint8_t speed, MidiUartClass *uart) {
   // The hosted wasm module has virtual MIDI queues, not physical UARTs.
   // TurboMIDI negotiation is hardware-only; emitting the sysex preamble during
   // setup can stall the hosted UI before the normal GUI loop starts.
-  if (speed < 12) {
-    uart->set_speed(tmSpeeds[speed]);
-  }
+  // Keep the virtual UART at standard MIDI speed. The host does not
+  // negotiate physical TurboMIDI; reporting a faster speed makes active
+  // peering disconnect an otherwise healthy standard MIDI connection.
+  uart->set_speed(31250);
   uart->activeSenseEnabled = false;
   return;
 #endif
