@@ -1,5 +1,9 @@
 #include "MidiID.h"
 #include "platform.h"
+#if defined(PLATFORM_WASM)
+#include "host_imports.h"
+#include <stdio.h>
+#endif
 #include "MidiIDSysex.h"
 #include "Midi.h"
 #include "helpers.h"
@@ -34,6 +38,11 @@ bool MidiID::getBlockingId(uint8_t id, uint8_t alternate_id, uint8_t port,
   midi->midiSysex->addSysexListener(&MidiIDSysexListener);
 
   uint8_t ret = waitForId(id, port, timeout);
+#if defined(PLATFORM_WASM)
+  char trace[128];
+  snprintf(trace, sizeof(trace), "[identity] port=%u requested=%02x alternate=%02x received=%02x reply=%u timeout=%u", (unsigned)port, (unsigned)id, (unsigned)alternate_id, (unsigned)ret, (unsigned)MidiIDSysexListener.isIDMessage, (unsigned)timeout);
+  host_log(trace);
+#endif
   if (port == UART1_PORT) {
     DEBUG_PRINTLN(F("removing listener port1"));
   }
