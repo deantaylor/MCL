@@ -1,4 +1,4 @@
-use encdr::{Encdr, EncdrConfig, Event, LedValue};
+use encdr::{Encdr, EncdrConfig, Event};
 use std::{io::{self, BufRead, Write}, sync::mpsc, time::Duration};
 
 fn send(v: serde_json::Value) {
@@ -76,7 +76,7 @@ fn main() {
     let mut left_dirty=true;
     let mut left_pixels=vec![0u8;480*272*4];
     let mut left_frames:Vec<Vec<u8>>=Vec::new();
-    let mut right_labels:Vec<u8>=Vec::new();let mut mode=0usize;let mut bank=0usize;let mut leds=[0u32;16];let mut guide_dirty=true;
+    let mut right_labels:Vec<u8>=Vec::new();let mut mode=0usize;let mut bank=0usize;
     let sensitivity=std::env::var("MCL_ENCDR_SENSITIVITY").ok().and_then(|v|v.parse::<f32>().ok()).filter(|v|v.is_finite() && *v>=10.0 && *v<=1000.0).unwrap_or(100.0);
     let mut fine=[0.0f32;8];
     let mut owned=false;
@@ -91,7 +91,7 @@ fn main() {
             }}
             fine=[0.0;8];left_shift=false;
         }
-        if control && !owned {dirty=true;left_dirty=true;guide_dirty=true;for n in 1..=8 {encdr.set_led(id,&format!("top_{n}"),LedValue::Single(158));}}
+        if control && !owned {dirty=true;left_dirty=true;}
         if control != owned { send(serde_json::json!({"type":"controllerState","state":if control {"connected"} else {"released"}})); }
         owned=control;
         while let Ok(event)=events.try_recv() {
@@ -117,7 +117,6 @@ fn main() {
                         held[i]=pressed;
                         send(serde_json::json!({"type":"button","id":i,"down":pressed}));
                         if i<4 {send(serde_json::json!({"type":"encoderButton","id":i,"down":pressed}));}
-                        if name.starts_with("top_") || name=="shift" || name=="page_left" || name=="page_right" {encdr.set_led(id,name,LedValue::Single(if pressed {255}else{158}));}
                     }
                 }
                 Event::EncoderFine {device,name,delta} if device==id && owned => {
@@ -142,7 +141,6 @@ fn main() {
                     if msg["type"]=="surfaceState" {
                         if let Ok(v)=serde_json::from_value::<Vec<Vec<u8>>>(msg["frames"].clone()){if v.len()==5&&v.iter().all(|f|f.len()==1024)&&left_frames!=v{left_frames=v;left_dirty=true;}}
                         if let Ok(v)=serde_json::from_value::<Vec<u8>>(msg["rightLabels"].clone()){if v.len()==1024&&right_labels!=v{right_labels=v;dirty=true;}}
-                        if let Ok(v)=serde_json::from_value::<[u32;16]>(msg["leds"].clone()){if leds!=v{leds=v;guide_dirty=true;}}
                     }
                 }
             },
@@ -157,13 +155,6 @@ fn main() {
             dirty=false;
         }
         if owned && left_dirty && encdr.screen_backlog(id)<2 {clear(&mut left_pixels);if let Some(f)=left_frames.get(if mode==0{0}else{bank+1}){header(&mut left_pixels,f,48,9);blit(&mut left_pixels,f,48,72,3,40);let x=mode*120;for y in 25..27{for xx in x+12..x+108{let k=(y*480+xx)*4;left_pixels[k..k+4].copy_from_slice(&[190,255,180,255]);}}}encdr.submit_screen(id,"left",&left_pixels);left_dirty=false;}
-        if owned && guide_dirty {
-            let count=if std::env::var("MCL_ENCDR_KEYS").as_deref()==Ok("61"){61}else{49};
-            let mut strip=vec![0u8;count];
-            for i in 0..16 {let c=leds[i];strip[i]=LedValue::to_ni_palette_byte((c>>16) as u8,(c>>8) as u8,c as u8);}
-            encdr.set_led_strip(id,"light_guide",&strip);
-            guide_dirty=false;
-        }
         std::thread::sleep(Duration::from_millis(4));
     }
 }
