@@ -64,7 +64,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
     }
     private func initialSetup() {
         trace("Initial setup")
-        do { try projects.prepare() }
+        do { trace("Preparing workspace"); try projects.prepare() }
         catch {
             let alert = NSAlert()
             alert.messageText = "Could not open MCL workspace"
@@ -73,6 +73,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             NSApp.terminate(nil)
             return
         }
+        trace("Workspace prepared")
         configureMIDI()
     }
     private func trace(_ message: String) {
@@ -178,9 +179,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         p.arguments = ["--list-ids"]
         p.standardOutput = pipe
         p.standardError = FileHandle.standardError
+        // Bound discovery even if CoreMIDI or its helper stops responding.
         try p.run()
+        let timeout = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5, execute: timeout)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        timeout.cancel()
         guard p.terminationStatus == 0 else {
             throw NSError(domain: "MCL MIDI", code: Int(p.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "CoreMIDI device discovery failed."])
         }
@@ -209,12 +214,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         configureMIDI()
     }
     private func configureMIDI() {
+        trace("Entering MIDI setup")
         midiConfirmed = false
         window.orderOut(nil)
         while true {
             var devices: [Endpoint] = []
             var errorText: String?
-            do { devices = try endpoints() } catch { errorText = error.localizedDescription }
+            trace("Discovering MIDI endpoints")
+            do { devices = try endpoints(); trace("Discovered \(devices.count) MIDI endpoints") } catch { errorText = error.localizedDescription; trace("MIDI discovery failed: \(error.localizedDescription)") }
             let inputs = devices.filter { !$0.output }
             let outputs = devices.filter { $0.output }
             let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: prefsURL))) as? [String: Any]
@@ -251,7 +258,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             alert.addButton(withTitle: "Refresh Devices")
             alert.addButton(withTitle: "Quit")
             alert.buttons[0].isEnabled = !inputs.isEmpty && !outputs.isEmpty
+            trace("Showing MIDI modal")
+            NSApp.activate(ignoringOtherApps: true)
             let result = alert.runModal()
+            trace("MIDI modal returned \(result.rawValue)")
             if result == .alertThirdButtonReturn { NSApp.terminate(nil); return }
             if result != .alertFirstButtonReturn { continue }
             guard inputMenus[0].indexOfSelectedItem > 0, outputMenus[0].indexOfSelectedItem > 0 else {
