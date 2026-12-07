@@ -16,13 +16,17 @@ final class ProjectStore {
         NSError(domain: "MCL Workspace", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
     func prepare() throws {
-        for dir in [base, library, backups, legacy] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+        for dir in [base, library, backups, legacy] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let values = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else { throw error("Workspace location must be a real directory: " + dir.path) }
+        }
         wasUnclean = fm.fileExists(atPath: marker.path)
         if let name = try? String(contentsOf: selection, encoding: .utf8),
            let match = available().first(where: { $0.lastPathComponent == name }) { current = match }
     }
     func markRunning() throws { try Data(current.path.utf8).write(to: marker, options: .atomic) }
-    func markClean() throws { if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) } }
+    func markClean() throws { if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }; wasUnclean = false }
     func available() -> [URL] {
         let items = (try? fm.contentsOfDirectory(at: library, includingPropertiesForKeys: [.isDirectoryKey,.isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
         return [legacy] + items.filter {
@@ -70,7 +74,7 @@ final class ProjectStore {
         try fm.moveItem(at: temp, to: target)
     }
     private func uniqueName(_ raw: String) -> String {
-        let safe = String(raw.filter { !$0.isNewline && !$0.isASCII || $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }.prefix(45))
+        let safe = String(raw.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }.prefix(45))
         return (safe.isEmpty ? "Workspace" : safe) + "-" + String(UUID().uuidString.prefix(8))
     }
     func importCopy(_ source: URL) throws {
