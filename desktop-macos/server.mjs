@@ -83,7 +83,7 @@ if(autoMidi){
 }
 
 let controller=null, controllerRetry=null, controllerState=process.env.MCL_ENCDR==='1'?'waiting':'disabled';
-let client=null,frame=null,encoderValues=null,status={type:'status',message:'Starting firmware'};
+let client=null,frame=null,encoderValues=null,surfaceState=null,status={type:'status',message:'Starting firmware'};
 const heldBySource={panel:new Set(),controller:new Set()};
 function buttonInput(source,m){
   if(m.type==='release'){
@@ -102,7 +102,7 @@ function buttonInput(source,m){
 function controllerFrame(child=controller){
   if(!child||controller!==child||controllerState!=='connected'||!child.stdin.writable||child.stdin.writableNeedDrain)return;
   if(frame)child.stdin.write(JSON.stringify(frame.bytes)+'\n');
-  if(encoderValues&&!child.stdin.writableNeedDrain)child.stdin.write(JSON.stringify(encoderValues)+'\n');
+  if(surfaceState&&!child.stdin.writableNeedDrain)child.stdin.write(JSON.stringify(surfaceState)+'\n');
 }
 function startController(){
   if(shuttingDown||controller||process.env.MCL_ENCDR!=='1')return;
@@ -134,6 +134,7 @@ function startController(){
         else {lastSentFrame=frame;controllerFrame(child)}
         return;
       }
+      if(controllerState==='connected'&&['perfDelta','mixerDelta','mixerMute'].includes(m.type)){if(Number.isInteger(m.id)&&m.id>=0&&m.id<(m.type==='perfDelta'?4:16)&&(m.type==='mixerMute'||(Number.isInteger(m.delta)&&Math.abs(m.delta)<=127)))worker.postMessage(m);return}
       if(controllerState!=='connected'||!['button','encoder','encoderButton'].includes(m.type)||!Number.isInteger(m.id)||m.id<0||m.id>(m.type==='button'?37:3))return;
       if(m.type==='encoder'){if(!Number.isInteger(m.delta)||Math.abs(m.delta)>127)return;worker.postMessage(m)}
       else buttonInput('controller',m);
@@ -141,7 +142,7 @@ function startController(){
   });
 }
 startController();
-function send(m){if(client&&!client.destroyed)client.write('data: '+JSON.stringify(m)+'\n\n')};worker.on('message',m=>{if(nativeMode&&m.type==='midiByte'&&readyMidi[m.port])nativeParsers[m.port]?.push(m.byte);if(m.type==='frame'){m.bytes=Array.from(m.bytes);frame=m;controllerFrame()}else if(m.type==='encoderValues'){encoderValues=m;controllerFrame()}else if(m.type==='ready'||m.type==='error')status=m;send(m)});worker.on('error',e=>{status={type:'error',message:String(e)};send(status)});
+function send(m){if(client&&!client.destroyed)client.write('data: '+JSON.stringify(m)+'\n\n')};worker.on('message',m=>{if(nativeMode&&m.type==='midiByte'&&readyMidi[m.port])nativeParsers[m.port]?.push(m.byte);if(m.type==='frame'){m.bytes=Array.from(m.bytes);frame=m;controllerFrame()}else if(m.type==='encoderValues'){encoderValues=m}else if(m.type==='surfaceState'){surfaceState=m;controllerFrame()}else if(m.type==='ready'||m.type==='error')status=m;send(m)});worker.on('error',e=>{status={type:'error',message:String(e)};send(status)});
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0.0.1');if(req.method==='GET'&&u.pathname==='/connection-state'&&req.headers['x-mcl-token']===token){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({native:!!nativeMode,states:midiState,controller:controllerState}));return}if(autoMidi&&req.headers['x-mcl-token']===token&&u.pathname==='/native-midi'){
   const json=(code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value))};
   if(req.method==='GET'){listMidi().then(devices=>json(200,{devices,saved:readMidiPrefs(),active:activeMidi,states:midiState})).catch(e=>json(503,{error:e.message}));return}
