@@ -12,7 +12,7 @@ node -e 'if (+process.versions.node.split(".")[0] < 22) process.exit(1)' || { ec
 if [[ ! -f build_wasm/mcl.wasm ]] || [[ -n "$(find src desktop-macos/font-compat -type f -newer build_wasm/mcl.wasm -print -quit)" ]]; then
   bash desktop-macos/build-wasm.sh
 fi
-node --input-type=module -e 'import fs from "node:fs";const names=new Set(WebAssembly.Module.exports(new WebAssembly.Module(fs.readFileSync("build_wasm/mcl.wasm"))).map(x=>x.name));for(const n of ["mcl_perf_delta","mcl_surface_mixer_track","mcl_surface_render","mcl_surface_right_labels"]){if(!names.has(n)){console.error("Firmware missing "+n+"; run bash desktop-macos/build-wasm.sh");process.exit(1)}}'
+node --input-type=module -e 'import fs from "node:fs";const names=new Set(WebAssembly.Module.exports(new WebAssembly.Module(fs.readFileSync("build_wasm/mcl.wasm"))).map(x=>x.name));for(const n of ["mcl_perf_delta","mcl_surface_mixer_track","mcl_surface_render","mcl_surface_right_labels","mcl_surface_fx_delta"]){if(!names.has(n)){console.error("Firmware missing "+n+"; run bash desktop-macos/build-wasm.sh");process.exit(1)}}'
 mkdir -p "$(dirname "$out")"
 stage="$(mktemp -d "$(dirname "$out")/.mcl-app.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
