@@ -130,30 +130,42 @@ void draw_mixer_fader(Oled &d, uint8_t x, uint8_t y, uint8_t level,
   }
 }
 
+// One mixer track renderer for both the original and auxiliary view.
+void draw_track_view(Oled &d, MixerTarget &target, uint8_t param,
+                     uint8_t *levels, uint8_t first, uint8_t count,
+                     uint8_t stride, uint8_t y, uint16_t redraw,
+                     bool main_view) {
+  for(uint8_t i=0;i<count && first+i<target.track_count();++i) {
+    uint8_t track=first+i, x=i*stride+(stride-8)/2;
+    MidiDeviceMixerParam info;
+    uint8_t level=target.param(track,param,&info)?target.param_value_7bit(info):127;
+    if(!main_view) {
+      auto *seq=target.seq_track(track);
+      if(seq && seq->mute_state==SEQ_MUTE_OFF)d.drawRect(x,y-10,6,6,WHITE);
+      else d.drawFastHLine(x,y-7,6,WHITE);
+    }
+    draw_mixer_fader(d,x,y,level,levels[track],
+                     main_view && note_interface.is_note_on(track),
+                     (redraw & (1u<<track))!=0);
+    if(main_view)levels[track]=levels[track]<FADE_RATE?0:levels[track]-FADE_RATE;
+  }
+}
+
 } // namespace
 
 #if defined(PLATFORM_WASM)
 void MixerPage::draw_surface(Oled &d, uint8_t bank) {
+  // Render the actual MixerPage on an isolated copy of its presentation state.
+  // Never run init(), loop(), or handleEvent() on the background view.
   MixerTarget target;
   target.bind(DeviceIdx::Primary);
   if (target.is_null()) return;
-  const uint8_t first = (bank / 2) * 8;
-  const uint8_t selected = (bank % 2) * 4;
-  for (uint8_t i = 0; i < 8; ++i) {
-    const uint8_t track = first + i, x = i * 16 + 5;
-    if (track >= target.track_count()) continue;
-    MidiDeviceMixerParam info;
-    if (!target.param(track, target.default_param(), &info)) continue;
-    auto *seq = target.seq_track(track);
-    if (seq && seq->mute_state == SEQ_MUTE_OFF)
-      d.drawRect(x, 15, 6, 6, WHITE);
-    else d.drawFastHLine(x, 18, 6, WHITE);
-    draw_mixer_fader(d, x, 25, target.param_value_7bit(info),
-                     disp_levels[track], false, true);
-    d.setCursor(i * 16 + (track < 9 ? 5 : 2), 49);
-    d.print((int)track + 1);
-    if (i >= selected && i < selected + 4)
-      d.drawFastHLine(i * 16 + 1, 59, 14, WHITE);
+  draw_track_view(d, target, target.default_param(), disp_levels,
+                  (bank / 2) * 8, 8, 16, 25, 0xffff, false);
+  for (uint8_t i=0;i<8;i++) {
+    const uint8_t track=(bank/2)*8+i;
+    d.setCursor(i*16+2,49); d.print((int)track+1);
+    if(i/4==bank%2)d.drawFastHLine(i*16+1,59,14,WHITE);
   }
 }
 #endif
@@ -547,34 +559,8 @@ void MixerPage::display() {
     oled_font_default();
   } else {
 
-    uint8_t fader_level;
-    uint8_t fader_x = 0;
-
-    uint8_t len = mixer_track_count();
-    uint8_t *levels = mixer_meter_levels();
-
-    uint8_t dec = FADE_RATE;
-
-    uint16_t redraw = redraw_mask;
-    for (uint8_t i = 0; i < len; i++, redraw >>= 1) {
-
-      MidiDeviceMixerParam info;
-      if (mixer_target.param(i, display_mode, &info)) {
-        fader_level = mixer_target.param_value_7bit(info);
-      } else {
-        fader_level = 127;
-      }
-
-      draw_mixer_fader(oled_display, fader_x, fader_y, fader_level,
-                       levels[i], note_interface.is_note_on(i), redraw & 1);
-      fader_x += 8;
-
-      if (levels[i] < dec) {
-        levels[i] = 0;
-      } else {
-        levels[i] -= dec;
-      }
-    }
+    draw_track_view(oled_display,mixer_target,display_mode,mixer_meter_levels(),
+                    0,mixer_track_count(),8,fader_y,redraw_mask,true);
   }
 
   redraw_mask = -1;
