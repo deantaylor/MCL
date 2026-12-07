@@ -31,6 +31,27 @@ echo "Portable WASM: ${PACKAGE_WASM}"
 '''
 # V8 and other standard WASM engines require exported linear memory.
 replace('-Wl,--export-dynamic', '-Wl,--export-dynamic -Wl,--export-memory')
+replace('-I"${MCL_ROOT}/.pio/libdeps/tbd/Adafruit GFX Library"', '-I"${MCL_ROOT}/desktop-macos/font-compat"')
+a = s.index('ADAFRUIT_ROOT=')
+b = s.index('echo "[mcl-wasm] sources:', a)
+s = s[:a] + 'ADAFRUIT_CPP=()\n' + s[b:]
+a = s.index('"${CXX}" \\\n    "${COMMON_FLAGS[@]}"', s.index('echo "[mcl-wasm] compiling'))
+b = s.index('\ncp "${WASM}"', a)
+s = s[:a] + r'''
+mkdir -p "$OUT/obj"
+objects=(); pids=()
+for f in "${MCL_CPP[@]}" "${MCL_C[@]}" "${DESKTOP_COMMON_CPP[@]}" "${WASM_CPP[@]}" "${WASM_LIBC_C[@]}" "${RESOURCE_CPP[@]}"; do
+  obj="$OUT/obj/$(printf '%s' "$f" | shasum | cut -d' ' -f1).o"
+  objects+=("$obj")
+  "$CXX" "${COMMON_FLAGS[@]}" "${CXX_FLAGS[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" -x c++ -c "$f" -o "$obj" & pids+=("$!")
+  if [ "${#pids[@]}" -ge "${MCL_WASM_JOBS:-4}" ]; then
+    for pid in "${pids[@]}"; do wait "$pid"; done
+    pids=()
+  fi
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+"$CXX" --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--export-memory -Wl,-z,stack-size="$WASM_STACK_SIZE" @"$ABI_LINKER_RSP" -Wl,--allow-undefined -o "$WASM" "${objects[@]}"
+''' + s[b:]
 pathlib.Path(sys.argv[1]).write_text(s)
 PY
 bash "$TMP"
