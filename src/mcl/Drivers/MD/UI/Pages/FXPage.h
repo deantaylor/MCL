@@ -34,6 +34,13 @@ public:
   uint8_t page_id;
 
   void display() override;
+#if defined(PLATFORM_WASM)
+  void draw_surface(uint8_t bank);
+  void surface_delta(uint8_t index, int32_t delta);
+#endif
+private:
+  void draw_view(bool bank, bool live_values);
+public:
   void setup() override;
   void init() override;
   void loop() override;
