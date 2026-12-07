@@ -3,6 +3,7 @@
 - [Introduction](sections/introduction.md)
 - [Concepts and Platforms](sections/key-concepts.md)
 - [MIDI Setup](sections/midi-setup.md)
+- [MCL on macOS (development port)](sections/macos.md)
 - [TBD-16](sections/tbd.md)
 - [GUI](sections/gui.md)
 - [Boot Menu](sections/boot-menu.md)
