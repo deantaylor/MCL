@@ -505,7 +505,7 @@ public:
     }
     if (mod8_free_counter == 8) {
       diff_clock8 = (uint16_t)(measurement_clock - last_clock8);
-      last_clock8 = read_clock();
+      last_clock8 = measurement_clock;
 #if !defined(__AVR__)
       div192_time = diff_clock8 / (8 * clock_interpolation);
 #else
