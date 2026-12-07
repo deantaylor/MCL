@@ -626,6 +626,7 @@ extern "C" void mcl_perf_open(void) {
 extern "C" uint32_t mcl_surface_mixer_track(int32_t track) {
     MixerTarget target;
     target.bind(DeviceIdx::Primary);
+    if(target.is_null() && MD.connected)target.bind(&MD,DeviceIdx::Primary);
     if(track<0 || track>=target.track_count())return 0xffff;
     MidiDeviceMixerParam info;
     auto* seq=target.seq_track(track);
@@ -635,6 +636,7 @@ extern "C" uint32_t mcl_surface_mixer_track(int32_t track) {
 extern "C" void mcl_surface_mixer_delta(int32_t track,int32_t delta) {
     MixerTarget target;
     target.bind(DeviceIdx::Primary);
+    if(target.is_null() && MD.connected)target.bind(&MD,DeviceIdx::Primary);
     if(track<0 || track>=target.track_count() || delta < -127 || delta > 127)return;
     MidiDeviceMixerParam info;
     auto param=target.default_param();
@@ -646,12 +648,57 @@ extern "C" void mcl_surface_mixer_delta(int32_t track,int32_t delta) {
 extern "C" void mcl_surface_mixer_mute(int32_t track) {
     MixerTarget target;
     target.bind(DeviceIdx::Primary);
+    if(target.is_null() && MD.connected)target.bind(&MD,DeviceIdx::Primary);
     if(track<0 || track>=target.track_count())return;
     auto* seq=target.seq_track(track);
     if(!seq)return;
     bool mute=seq->mute_state==SEQ_MUTE_OFF;
     if(target.set_seq_mute_state(track,mute))target.mute_track(track,mute);
     mixer_page.redraw_mutes=true;
+}
+
+// Dedicated offscreen OLED objects use exactly the same rasterizer as MCL.
+static Oled surface_oled;
+static Oled surface_labels;
+extern "C" uint32_t mcl_surface_render(int32_t mode,int32_t bank) {
+    if(mode<0 || mode>1 || bank<0 || bank>3)return 0;
+    auto& d=surface_oled;
+    d.clearDisplay();d.setFont();d.setTextSize(1);d.setTextWrap(false);d.setTextColor(WHITE);
+    d.setCursor(3,1);d.print("PERF");
+    d.setCursor(34,1);d.print("MIX");
+    d.setCursor(65,1);d.print("BNK-");
+    d.setCursor(97,1);d.print("BNK+");
+    d.drawFastHLine(mode*32,10,30,WHITE);
+    for(int i=0;i<4;i++){
+        int x=i*32;
+        uint32_t word=mode?mcl_surface_mixer_track(bank*4+i):((mcl_perf_values()>>(i*8))&255);
+        unsigned v=word&255;
+        d.setCursor(x+1,15);
+        if(mode){d.print("T");d.print(bank*4+i+1);}
+        else {
+            auto* e=perf_page.perf_encoders[i];
+            if(e){for(int j=0;j<5 && e->name[j];j++)d.write(e->name[j]);}
+            else {d.print("P");d.print(i+1);}
+        }
+        d.drawRect(x+3,27,26,8,WHITE);
+        if(v<=127){d.fillRect(x+5,29,(v*22)/127,4,WHITE);d.setCursor(x+7,39);d.print(v);}
+        else {d.setCursor(x+7,39);d.print("--");}
+        if(mode){d.setCursor(x+1,52);d.print((word>>8)==0?"ON":(word>>8)==1?"MUTE":"--");}
+        else {d.setCursor(x+1,52);d.print("MAC");}
+    }
+    return (uint32_t)(uintptr_t)d.getBuffer();
+}
+extern "C" uint32_t mcl_surface_right_labels(void) {
+    auto& d=surface_labels;
+    d.clearDisplay();d.setFont();d.setTextSize(1);d.setTextWrap(false);d.setTextColor(WHITE);
+    d.setCursor(4,1);d.print("SAVE");
+    d.setCursor(36,1);d.print("PAGE");
+    d.setCursor(68,1);d.print("MENU");
+    d.setCursor(100,1);d.print("LOAD");
+    d.setCursor(10,11);d.print("NO");
+    d.setCursor(68,11);d.print("SHIFT");
+    d.setCursor(103,11);d.print("YES");
+    return (uint32_t)(uintptr_t)d.getBuffer();
 }
 
 // ---- MIDI bridge ---------------------------------------------------------
