@@ -72,6 +72,10 @@ public:
   volatile uint32_t internal_clock_step = 120UL * 24UL;
 #endif
   volatile uint16_t clock_last_time;
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+  int32_t host_clock_stamp = -1;
+  bool host_clock_stamp_valid = false;
+#endif
 
   volatile uint16_t last_diff_clock8;
   volatile uint16_t diff_clock8;
@@ -484,14 +488,23 @@ public:
    * MIDI_CLOCK pulse. div192th_counter: 1/12 step, half MIDI_CLOCK pulse.
    */
   ALWAYS_INLINE() void incrementCounters() {
+    uint16_t measurement_clock = read_clock();
+#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+    const bool timestamped = host_clock_stamp >= 0;
+    if (timestamped) measurement_clock = (uint16_t)host_clock_stamp;
+    if (timestamped != host_clock_stamp_valid) {
+      host_clock_stamp_valid = timestamped;
+      reset_clock_phase = true;
+    }
+#endif
     mod8_free_counter++;
     if (reset_clock_phase) {
       mod8_free_counter = 0;
-      last_clock8 = read_clock();
+      last_clock8 = measurement_clock;
       reset_clock_phase = false;
     }
     if (mod8_free_counter == 8) {
-      diff_clock8 = midi_clock_diff(last_clock8, read_clock());
+      diff_clock8 = (uint16_t)(measurement_clock - last_clock8);
       last_clock8 = read_clock();
 #if !defined(__AVR__)
       div192_time = diff_clock8 / (8 * clock_interpolation);
