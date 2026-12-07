@@ -25,6 +25,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         controller.target = self
         controller.state = controllerEnabled ? .on : .off
         appMenu.addItem(controller)
+        appMenu.addItem(withTitle: "MIDI Setup…", action: #selector(changeMIDI), keyEquivalent: "m").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit MCL", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -42,7 +43,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        start()
+        configureMIDI()
     }
     private var controllerEnabled: Bool {
         UserDefaults.standard.object(forKey: "encdrEnabled") == nil
@@ -64,6 +65,101 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         stop()
         start()
+    }
+    private struct Endpoint {
+        let id: Int32
+        let name: String
+        let output: Bool
+    }
+    private var prefsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MCL Desktop/midi-preferences.json")
+    }
+    private func endpoints() throws -> [Endpoint] {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = resources.appendingPathComponent("host/coremidi-bridge")
+        p.arguments = ["--list-ids"]
+        p.standardOutput = pipe
+        p.standardError = FileHandle.standardError
+        try p.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            throw NSError(domain: "MCL MIDI", code: Int(p.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "CoreMIDI device discovery failed."])
+        }
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, let id = Int32(parts[1]), parts[0] == "IN" || parts[0] == "OUT" else { return nil }
+            let hex = Array(parts[2].utf8)
+            guard hex.count % 2 == 0 else { return nil }
+            var bytes = [UInt8]()
+            for i in stride(from: 0, to: hex.count, by: 2) {
+                guard let byte = UInt8(String(decoding: hex[i..<i+2], as: UTF8.self), radix: 16) else { return nil }
+                bytes.append(byte)
+            }
+            let name = String(decoding: bytes, as: UTF8.self)
+            return Endpoint(id: id, name: name.isEmpty ? "MIDI endpoint \(id)" : name, output: parts[0] == "OUT")
+        }
+    }
+    @objc private func changeMIDI() {
+        let alert = NSAlert()
+        alert.messageText = "Change MIDI ports?"
+        alert.informativeText = "Stop playback and save your project first. The engine will restart."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        stop()
+        configureMIDI()
+    }
+    private func configureMIDI() {
+        web.loadHTMLString("<h2>MCL MIDI setup</h2><p>Select the Machinedrum input and output before starting.</p>", baseURL: nil)
+        while true {
+            var devices: [Endpoint] = []
+            var errorText: String?
+            do { devices = try endpoints() } catch { errorText = error.localizedDescription }
+            let inputs = devices.filter { !$0.output }
+            let outputs = devices.filter { $0.output }
+            let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: prefsURL))) as? [String: Int]
+            let input = NSPopUpButton(frame: NSRect(x: 0, y: 58, width: 420, height: 28))
+            let output = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 28))
+            func populate(_ popup: NSPopUpButton, _ list: [Endpoint], _ key: String) {
+                popup.addItem(withTitle: "Choose MIDI " + key)
+                for ep in list { popup.addItem(withTitle: ep.name + " [\(ep.id)]") }
+                if let uid = saved?[key], let i = list.firstIndex(where: { Int($0.id) == uid }) { popup.selectItem(at: i+1) }
+            }
+            populate(input, inputs, "input")
+            populate(output, outputs, "output")
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 110))
+            let inputLabel = NSTextField(labelWithString: "Machinedrum MIDI input")
+            inputLabel.frame = NSRect(x: 0, y: 88, width: 420, height: 20)
+            let outputLabel = NSTextField(labelWithString: "Machinedrum MIDI output")
+            outputLabel.frame = NSRect(x: 0, y: 30, width: 420, height: 20)
+            for item in [inputLabel, outputLabel, input, output] as [NSView] { view.addSubview(item) }
+            let alert = NSAlert()
+            alert.messageText = "MCL MIDI setup"
+            alert.informativeText = errorText ?? (inputs.isEmpty || outputs.isEmpty ? "No usable MIDI input/output pair found. Connect your interface and refresh." : "Choose the ports connected to your Machinedrum.")
+            alert.accessoryView = view
+            alert.addButton(withTitle: "Start MCL")
+            alert.addButton(withTitle: "Refresh Devices")
+            alert.addButton(withTitle: "Quit")
+            alert.buttons[0].isEnabled = !inputs.isEmpty && !outputs.isEmpty
+            let result = alert.runModal()
+            if result == .alertThirdButtonReturn { NSApp.terminate(nil); return }
+            if result != .alertFirstButtonReturn { continue }
+            guard input.indexOfSelectedItem > 0, output.indexOfSelectedItem > 0 else {
+                let warning = NSAlert(); warning.messageText = "Select both MIDI ports"; warning.runModal(); continue
+            }
+            do {
+                let prefs = ["input": Int(inputs[input.indexOfSelectedItem-1].id), "output": Int(outputs[output.indexOfSelectedItem-1].id)]
+                try FileManager.default.createDirectory(at: prefsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONSerialization.data(withJSONObject: prefs).write(to: prefsURL, options: .atomic)
+                start()
+                return
+            } catch {
+                let warning = NSAlert(); warning.messageText = "Could not save MIDI preferences"; warning.informativeText = error.localizedDescription; warning.runModal()
+            }
+        }
     }
     private func start() {
         generation += 1
