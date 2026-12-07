@@ -5,7 +5,7 @@ if(!fs.existsSync(wasm)){console.error('Firmware missing. Run bash desktop-macos
 const worker=new Worker(new URL('./worker.mjs',import.meta.url),{workerData:{wasm,root}});const native=[null,null,null];const nativeMode=process.env.MCL_COREMIDI;
 const autoMidi=nativeMode==='auto';
 const bridge=path.join(here,'coremidi-bridge');
-const midiPrefs=path.join(path.dirname(path.resolve(root)),'midi-preferences.json');
+const midiPrefs=process.env.MCL_MIDI_PREFS||path.join(path.dirname(path.resolve(root)),'midi-preferences.json');
 const validId=n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647;
 function normalizePrefs(p){
   const ports=Array.isArray(p?.ports)?p.ports:[p,{input:null,output:null},{input:null,output:null}];
