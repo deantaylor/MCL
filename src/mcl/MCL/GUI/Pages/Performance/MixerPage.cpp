@@ -155,18 +155,30 @@ void draw_track_view(Oled &d, MixerTarget &target, uint8_t param,
 
 #if defined(PLATFORM_WASM)
 void MixerPage::draw_surface(Oled &d, uint8_t bank) {
-  // Render the actual MixerPage on an isolated copy of its presentation state.
-  // Never run init(), loop(), or handleEvent() on the background view.
   MixerTarget target;
   target.bind(DeviceIdx::Primary);
-  if (target.is_null()) return;
+  if(target.is_null())return;
+  // Same coordinates, faders and mute icons as the normal 16-track page.
   draw_track_view(d, target, target.default_param(), disp_levels,
-                  (bank / 2) * 8, 8, 16, 25, 0xffff, false);
-  for (uint8_t i=0;i<8;i++) {
-    const uint8_t track=(bank/2)*8+i;
-    d.setCursor(i*16+2,49); d.print((int)track+1);
-    if(i/4==bank%2)d.drawFastHLine(i*16+1,59,14,WHITE);
-  }
+                  0, 16, 8, 11, 0xffff, false);
+  d.drawFastHLine(bank*32, 33, 30, WHITE);
+}
+void MixerPage::draw_surface_perf(Oled &d) {
+  // The original four-macro view uses the global display and its resources.
+  // Swap the complete display state only for this synchronous draw call.
+  // No page lifecycle, input events, MIDI or host display notification.
+  static Oled saved;
+  saved = oled_display;
+  oled_display = d;
+  Encoder *saved_encoders[4];
+  for(uint8_t i=0;i<4;i++){saved_encoders[i]=encoders[i];encoders[i]=perf_page.perf_encoders[i];}
+  const uint8_t saved_preview=preview_mute_set;
+  preview_mute_set=255;
+  draw_encs(false);
+  preview_mute_set=saved_preview;
+  for(uint8_t i=0;i<4;i++)encoders[i]=saved_encoders[i];
+  d=oled_display;
+  oled_display=saved;
 }
 #endif
 
@@ -468,13 +480,13 @@ void encoder_level_handle(EncoderParent *enc) {
   mixer_page.adjust_param(enc, mixer_page.default_mixer_param());
 }
 
-void MixerPage::draw_encs() {
+void MixerPage::draw_encs(bool register_hits) {
   constexpr uint8_t fader_y = 11;
   oled_display.fillRect(0, fader_y, 128, 21, BLACK);
   for (uint8_t n = 0; n < 4; n++) {
     uint8_t pos = n * 24;
 #if defined(MCL_HAS_DESKTOP_MOUSE)
-    registerPageEncoderHit(n, 14 + pos, fader_y, 24, 21);
+    if(register_hits)registerPageEncoderHit(n, 14 + pos, fader_y, 24, 21);
 #endif
     bool highlight = false;
     uint8_t val = MixerPerf::display_value(encoders[n], perf_locks,
