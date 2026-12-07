@@ -15,7 +15,11 @@
 #define EVENT_MODIFIER_FUNC _BV(0)
 
 #define MAX_BUTTONS GUI_NUM_BUTTONS
+#if defined(PLATFORM_WASM)
+#define MAX_EVENTS 256
+#else
 #define MAX_EVENTS 32
+#endif
 
 #if GUI_NUM_BUTTONS > 8
 typedef uint64_t event_ignore_mask_t;
@@ -56,6 +60,22 @@ private:
   volatile event_ignore_mask_t ignoreMask = 0;
   volatile CRingBuffer<gui_event_t, MAX_EVENTS> eventBuffer;
 
+#if defined(PLATFORM_WASM)
+  uint32_t droppedEvents = 0;
+#endif
+
+  void enqueue(gui_event_t* event) {
+#if defined(PLATFORM_WASM)
+    // Hosted MIDI can deliver a burst of key events before the next GUI pass.
+    // Never let the ring wrap onto its read index and erase pending events.
+    if (eventBuffer.isFull()) {
+      ++droppedEvents;
+      return;
+    }
+#endif
+    eventBuffer.putp(event);
+  }
+
   static event_ignore_mask_t buttonMask(uint8_t button) {
     return ((event_ignore_mask_t)1) << button;
   }
@@ -74,7 +94,7 @@ private:
           event.type = BUTTON;
           event.mask = pressed ? EVENT_BUTTON_PRESSED : EVENT_BUTTON_RELEASED;
           event.modifiers = 0;
-          eventBuffer.putp(&event);
+          enqueue(&event);
         } else {
           clearIgnoreMask(i);
         }
@@ -100,7 +120,7 @@ private:
           event.type = BUTTON;
           event.mask = pressed ? EVENT_BUTTON_PRESSED : EVENT_BUTTON_RELEASED;
           event.modifiers = 0;
-          eventBuffer.putp(&event);
+          enqueue(&event);
         } else {
           clearIgnoreMask(i);
         }
@@ -153,7 +173,7 @@ private:
           event.type = BUTTON;
           event.mask = EVENT_BUTTON_PRESSED;
           event.modifiers = 0;
-          eventBuffer.putp(&event);
+          enqueue(&event);
           last_repeat_clock[i] = current_time;
         }
       }
@@ -205,8 +225,11 @@ public:
   }
 
   void putEvent(gui_event_t* event) {
-    eventBuffer.putp(event);
+    enqueue(event);
   }
+#if defined(PLATFORM_WASM)
+  uint32_t droppedEventCount() const { return droppedEvents; }
+#endif
 
   void getEvent(gui_event_t* event) {
     eventBuffer.getp(event);
