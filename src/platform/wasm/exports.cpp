@@ -669,6 +669,7 @@ extern "C" uint32_t mcl_surface_render(int32_t mode,int32_t bank) {
     d.setCursor(65,1);d.print("BNK-");
     d.setCursor(97,1);d.print("BNK+");
     d.drawFastHLine(mode*32,10,30,WHITE);
+    if(mode){mixer_page.draw_surface(d,bank);return (uint32_t)(uintptr_t)d.getBuffer();}
     for(int i=0;i<4;i++){
         int x=i*32;
         uint32_t word=mode?mcl_surface_mixer_track(bank*4+i):((mcl_perf_values()>>(i*8))&255);
