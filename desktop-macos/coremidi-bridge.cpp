@@ -22,6 +22,10 @@ static std::string name(MIDIEndpointRef ep) {
     if (s) { CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8); CFRelease(s); }
     return buf;
 }
+static bool online(MIDIEndpointRef ep) {
+    SInt32 offline=0;
+    return ep && (!MIDIObjectGetIntegerProperty(ep,kMIDIPropertyOffline,&offline) ? !offline : true);
+}
 static void receive(const MIDIPacketList* list, void*, void*) {
     std::lock_guard<std::mutex> guard(outputLock);
     const MIDIPacket* p = &list->packet[0];
@@ -44,7 +48,7 @@ int main(int argc, char** argv) {
             for(ItemCount i=0;i<count;++i) {
                 auto ep=direction?MIDIGetDestination(i):MIDIGetSource(i);
                 SInt32 uid=0;
-                if(MIDIObjectGetIntegerProperty(ep,kMIDIPropertyUniqueID,&uid)) continue;
+                if(!online(ep) || MIDIObjectGetIntegerProperty(ep,kMIDIPropertyUniqueID,&uid)) continue;
                 printf("%s %d ",direction?"OUT":"IN",(int)uid);
                 for(unsigned char c:name(ep)) printf("%02x",c);
                 putchar('\n');
@@ -72,7 +76,7 @@ int main(int argc, char** argv) {
         for(ItemCount i=0;i<count;++i) {
             auto ep=output?MIDIGetDestination(i):MIDIGetSource(i);
             SInt32 actual=0;
-            if(uid ? (!MIDIObjectGetIntegerProperty(ep,kMIDIPropertyUniqueID,&actual) && actual==value) : value==(long long)i) return ep;
+            if(online(ep) && (uid ? (!MIDIObjectGetIntegerProperty(ep,kMIDIPropertyUniqueID,&actual) && actual==value) : value==(long long)i)) return ep;
         }
         fprintf(stderr,"MIDI endpoint unavailable: %s\n",arg);exit(1);
     };
@@ -85,6 +89,7 @@ int main(int argc, char** argv) {
     }
     if(dest)check(MIDIOutputPortCreate(client,CFSTR("MCL output"),&output),"MIDIOutputPortCreate");
     fprintf(stderr,"CoreMIDI connected: %s -> MCL -> %s\n",source?name(source).c_str():"None",dest?name(dest).c_str():"None");
+    puts("READY"); fflush(stdout);
     for (std::string line; std::getline(std::cin,line);) {
         if (!dest || line.empty() || line.size()%2 || line.size()>2097152 || line.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) continue;
         std::vector<Byte> bytes;
@@ -97,7 +102,7 @@ int main(int argc, char** argv) {
             auto n=std::min<size_t>(bytes.size()-pos, 4096);
             if (!MIDIPacketListAdd(list,sizeof(storage),packet,0,n,bytes.data()+pos)) { fprintf(stderr,"MIDI packet too large\n"); break; }
             auto status=MIDISend(output,dest,list);
-            if(status) { fprintf(stderr,"MIDISend: %d\n",(int)status); break; }
+            if(status) { fprintf(stderr,"MIDISend: %d\n",(int)status); MIDIClientDispose(client); return 1; }
             pos+=n;
         }
     }
