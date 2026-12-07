@@ -33,6 +33,7 @@
 #include "GUI/MCLMenus.h"
 #include "ResourceManager.h"
 #include "MD.h"
+#include "Drivers/MD/UI/MDPages.h"
 #include "MDSysex.h"
 #include "platform.h"
 
@@ -660,17 +661,38 @@ extern "C" void mcl_surface_mixer_mute(int32_t track) {
 // Dedicated offscreen OLED objects use exactly the same rasterizer as MCL.
 static Oled surface_oled;
 static Oled surface_labels;
+static ResourceManager surface_saved_resources;
+static Oled surface_saved_display;
+extern "C" void mcl_surface_fx_delta(int32_t idx,int32_t delta) {
+    if(idx<0 || idx>=16 || delta < -127 || delta > 127)return;
+    (idx<8 ? fx_page_b : fx_page_a).surface_delta(idx%8,delta);
+}
 extern "C" uint32_t mcl_surface_render(int32_t mode,int32_t bank) {
-    if(mode<0 || mode>1 || bank<0 || bank>3)return 0;
+    if(mode<0 || mode>3 || bank<0 || bank>(mode>=2?1:3))return 0;
     auto& d=surface_oled;
     d.clearDisplay();d.setFont();d.setTextSize(1);d.setTextWrap(false);d.setTextColor(WHITE);
-    if(mode)mixer_page.draw_surface(d,bank);
-    else mixer_page.draw_surface_perf(d);
+    if(mode==1)mixer_page.draw_surface(d,bank);
+    else {
+        surface_saved_resources=R;
+        R.Clear();
+        R.use_icons_knob();
+        if(mode==0)mixer_page.draw_surface_perf(d);
+        else {
+            R.use_icons_page();
+            R.use_machine_param_names();
+            surface_saved_display=oled_display;
+            oled_display=d;
+            (mode==2?fx_page_b:fx_page_a).draw_surface(bank);
+            d=oled_display;
+            oled_display=surface_saved_display;
+        }
+        R=surface_saved_resources;
+    }
     d.setFont();d.setTextColor(WHITE);
     d.setCursor(3,48);d.print("PERF");
     d.setCursor(34,48);d.print("MIX");
-    d.setCursor(65,48);d.print("BNK-");
-    d.setCursor(97,48);d.print("BNK+");
+    d.setCursor(65,48);d.print("REVRB");
+    d.setCursor(97,48);d.print("DELAY");
     d.drawFastHLine(mode*32,57,30,WHITE);
     return (uint32_t)(uintptr_t)d.getBuffer();
 }
