@@ -35,6 +35,9 @@ static void receive(const MIDIPacketList* list, void*, void*) {
     fflush(stdout);
 }
 int main(int argc, char** argv) {
+    // Initialize CoreMIDI before querying endpoints, including short-lived list processes.
+    MIDIClientRef client = 0;
+    check(MIDIClientCreate(CFSTR("MCL Desktop"),nullptr,nullptr,&client),"MIDIClientCreate");
     if (argc==2 && !strcmp(argv[1],"--list-ids")) {
         for (int direction=0;direction<2;++direction) {
             auto count=direction?MIDIGetNumberOfDestinations():MIDIGetNumberOfSources();
@@ -47,6 +50,7 @@ int main(int argc, char** argv) {
                 putchar('\n');
             }
         }
+        MIDIClientDispose(client);
         return 0;
     }
     if (argc==2 && !strcmp(argv[1],"--list")) {
@@ -54,6 +58,7 @@ int main(int argc, char** argv) {
             printf("IN  %lu  %s\n",(unsigned long)i,name(MIDIGetSource(i)).c_str());
         for (ItemCount i=0;i<MIDIGetNumberOfDestinations();++i)
             printf("OUT %lu  %s\n",(unsigned long)i,name(MIDIGetDestination(i)).c_str());
+        MIDIClientDispose(client);
         return 0;
     }
     bool byId=argc==4 && !strcmp(argv[1],"--uid");
@@ -74,8 +79,7 @@ int main(int argc, char** argv) {
     if (*a || *b || in>=MIDIGetNumberOfSources() || out>=MIDIGetNumberOfDestinations()) {
         fprintf(stderr,"Invalid MIDI endpoint index\n"); return 1;
     }
-    MIDIClientRef client; MIDIPortRef input, output;
-    check(MIDIClientCreate(CFSTR("MCL Desktop"),nullptr,nullptr,&client),"MIDIClientCreate");
+    MIDIPortRef input, output;
     check(MIDIInputPortCreate(client,CFSTR("MCL input"),receive,nullptr,&input),"MIDIInputPortCreate");
     check(MIDIOutputPortCreate(client,CFSTR("MCL output"),&output),"MIDIOutputPortCreate");
     check(MIDIPortConnectSource(input,MIDIGetSource(in),nullptr),"MIDIPortConnectSource");
