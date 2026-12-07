@@ -76,7 +76,7 @@ fn main() {
                             if left_shift && mode==1 {if let Some(n)=name.strip_prefix("top_").and_then(|v|v.parse::<usize>().ok()).filter(|n|(1..=4).contains(n)){send(serde_json::json!({"type":"mixerMute","id":bank*4+n-1}));continue;}}
                             match name.as_ref(){
                                 "top_1"|"plugin"=>mode=0,
-                                "top_2"|"mixer"=>mode=1,
+                                "top_2"|"mixer"=>{if mode==1{bank=(bank+1)%4;}else{mode=1;}},
                                 "top_3"|"page_left"=>bank=(bank+3)%4,
                                 "top_4"|"page_right"=>bank=(bank+1)%4,
                                 _=>{}
