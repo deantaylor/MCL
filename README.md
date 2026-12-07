@@ -8,6 +8,18 @@ Visit the [releases page](https://github.com/jmamma/MCL/releases) for:
 - User documentation
 - Installation instructions
 
+## macOS development port
+
+This fork also runs the original MCL firmware on macOS, with a native application, three CoreMIDI ports, workspace storage and optional Komplete Kontrol S-Series Mk2 integration through ENCDR. The keyboard's independent left display provides Performance, Mixer, Reverb and Delay; the right display mirrors the original MCL interface.
+
+**Development status:** feature freeze; stability, compatibility, regression testing and packaging only. The reported native startup issue has been resolved in user testing; full release qualification is still outstanding.
+
+- [macOS build and operation](desktop-macos/README.md)
+- [macOS user guide](docs/manual/sections/macos.md)
+- [Completion roadmap](desktop-macos/ROADMAP.md)
+
+Original hardware build, installation and upstream documentation remain below.
+
 ## Documentation
 
 The [MCL User Documentation](https://jmamma.github.io/MCL/) is available online.
