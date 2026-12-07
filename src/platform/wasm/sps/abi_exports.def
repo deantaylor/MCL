@@ -21,3 +21,8 @@ MCL_WASM_EXPORT("set_key_state", "mcl_input_set_key_state", optional, "void mcl_
 MCL_WASM_EXPORT("debug_tempo_x100", "mcl_debug_tempo_x100", optional, "uint32_t mcl_debug_tempo_x100(void);")
 MCL_WASM_EXPORT("debug_state", "mcl_debug_state", optional, "uint32_t mcl_debug_state(void);")
 MCL_WASM_EXPORT("debug_value", "mcl_debug_value", optional, "uint32_t mcl_debug_value(int32_t id);")
+
+MCL_WASM_EXPORT("perf_values", "mcl_perf_values", optional, "uint32_t mcl_perf_values(void);")
+MCL_WASM_EXPORT("perf_name_offset", "mcl_perf_name_offset", optional, "uint32_t mcl_perf_name_offset(int32_t idx);")
+MCL_WASM_EXPORT("perf_delta", "mcl_perf_delta", optional, "void mcl_perf_delta(int32_t idx, int32_t delta);")
+MCL_WASM_EXPORT("perf_open", "mcl_perf_open", optional, "void mcl_perf_open(void);")
