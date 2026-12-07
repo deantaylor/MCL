@@ -1,79 +1,91 @@
-# MCL macOS host (development)
+# MCL for macOS
 
-The original MCL firmware runs in a Node WebAssembly worker with a localhost hardware-style panel. User hardware testing on Machinedrum X20 verified enhanced mode, navigation, sequencing, transport, parameter locks, stable displayed tempo, playhead alignment, grid save/load, live pattern transitions and project persistence. Basic ENCDR operation was also reported working. Performance morphing and quantitative MIDI output timing remain unverified.
+A development port of the original MCL firmware to macOS, with optional Native Instruments Komplete Kontrol S-Series Mk2 integration through [ENCDR](https://github.com/RufusIbiza/Encdr). This fork extends MCL rather than replacing its sequencer, project format or musical logic.
 
-## Native MCL.app (local development build)
+**Status: feature freeze.** Work is now limited to bug fixes, compatibility, regression testing, performance and packaging. The previously reported native startup issue is resolved according to the user's latest test; full release qualification remains outstanding.
 
-Stop any running MCL server first. From the repository root:
+## Build and run
+
+Clone this fork and use its master branch. Requirements: macOS, Xcode command line tools, Node.js 22+, Python 3, LLVM/LLD with wasm32 support (Homebrew llvm and lld are supported), and Rust/Cargo for ENCDR.
 
 ```sh
+git clone https://github.com/deantaylor/MCL.git
+cd MCL
+bash desktop-macos/build-wasm.sh
 bash desktop-macos/app/build.sh
 open dist/MCL.app
 ```
 
-This builds an ad-hoc-signed local application containing the current WASM firmware, Node runtime, native MIDI helper and optional ENCDR companion. Use MCL_SKIP_ENCDR=1 to build without the keyboard helper. Existing projects and MIDI preferences are reused. Select and save MIDI endpoints in the panel, stop playback, then use Cmd+R to restart the engine. The application menu also offers an ENCDR toggle (restart required). Previous bundles are preserved with unique timestamped .previous names.
+For updates, quit MCL completely, run `git pull`, and repeat the build commands. The app builder also rebuilds missing or stale firmware when source timestamps indicate a change. Explicitly rebuilding WASM is recommended after firmware changes. Set `MCL_SKIP_ENCDR=1` for a build without the optional keyboard companion.
 
-The build reuses an existing build_wasm/mcl.wasm; rebuild firmware separately if firmware sources changed. A Homebrew Node binary may still depend on installed dylibs; this is a local development bundle, not a dependency-free or notarized distribution. Native build, startup, shutdown and restart require macOS validation.
+The app bundle includes the firmware, Node runtime, native CoreMIDI bridge and optional ENCDR companion. Previous bundles are retained by the build script. This is a local ad-hoc-signed development build, not yet a dependency-free or notarized release.
 
-## Build and launch
+## Using the application
 
-From the repository root, with Node and Xcode command line tools installed:
+On launch, confirm the MIDI configuration modal before the main window appears. Port 1 (DIN A) requires both input and output; Port 2 (DIN B) and Port 3 (USB) are optional and can have either direction independently disabled. Endpoints are stored by CoreMIDI unique ID; duplicate inputs or outputs are rejected. Saved selections are prefilled. Use the application menu to change MIDI settings or restart the engine; save the firmware project and stop playback first.
 
+The main application window contains only the original MCL OLED, four encoders with push buttons, function buttons and navigation controls. The independent performance/mixer/effects surface is on the physical Komplete Kontrol only. Use drag, scroll or arrow keys on the encoders; the OLED accepts page-dependent mouse input. A/S/D/F map to Save/No, Page, Shift/Menu and Load/Yes. Arrow keys, Enter and Escape provide navigation where applicable.
+
+## Komplete Kontrol S-Series Mk2
+
+Keep the NI background hardware services running. The app menu enables or disables the optional ENCDR companion (engine restart required).
+
+| Left top button | View | Encoders 1–4 |
+| --- | --- | --- |
+| 1 — PERF | Original four-macro performance view | A–D |
+| 2 — MIXER | Original 16-track mixer | Selected four tracks |
+| 3 — REVERB | Original Gate Box FX page | Four parameters |
+| 4 — DELAY | Original Rhythm Echo FX page | Four parameters |
+
+Repeated Mixer presses cycle through tracks 1–4, 5–8, 9–12 and 13–16; all 16 remain visible with an underline below the selected group. Repeated Reverb or Delay presses cycle between the two parameter banks; page-left/right also change banks. Shift + left top buttons in mixer mode toggle the corresponding track mute. The left meter envelope is independent of right-page focus.
+
+The right screen shows the original MCL OLED near the bottom, with compact button labels spanning the screen. Top buttons 5–8 are Save/No, Page, Shift/Menu and Load/Yes; encoders 5–8 control the original page. The 4D encoder directions and press provide navigation. The left view does not switch the original active page.
+
+Mapped button lights use dim white for idle, medium white for the selected page and maximum brightness while pressed. The Light Guide is intentionally not controlled by MCL. Encoder sensitivity can be set via `MCL_ENCDR_SENSITIVITY` (10–1000; default 100). These are implementation details; latest hardware verification of all controls is still required.
+
+## Workspaces and recovery
+
+The native Projects menu manages full firmware storage roots, rather than individual MCL patterns. Data is under `~/Library/Application Support/MCL Desktop/`:
+
+- `data/`: default workspace
+- `workspaces/`: additional workspaces
+- `backups/`: saved-storage snapshots
+- `midi-preferences.json`: global MIDI settings
+- `startup.log`: startup diagnostics
+
+Save in firmware and stop playback before workspace operations. Import and restore create separate workspaces, preserving the original. Clean engine shutdown attempts a backup and removes the session marker on success. Unexpected termination leaves a marker and shows a warning at the next MIDI setup. Backups cover saved disk data only; no automatic retention policy is implemented. Keep independent backups before testing or migrating projects.
+
+If startup fails, check:
+```sh
+tail -n 50 "$HOME/Library/Application Support/MCL Desktop/startup.log"
+```
+
+## Developer host and architecture
+
+The same firmware runs as portable WebAssembly in a Node worker. The localhost server exposes the original framebuffer and input events, handles MIDI and connects the optional ENCDR process. Native CoreMIDI receives timestamped MIDI input for clock measurement; output is currently immediate rather than timestamp-scheduled. Secondary views reuse MixerPage and FXPage graphics and shared kit/sequence state, with desktop-specific exports and input routing. They are not a second general-purpose MCL page stack.
+
+For development without the native wrapper:
 ```sh
 bash desktop-macos/build-wasm.sh
 clang++ -std=c++17 -O2 desktop-macos/coremidi-bridge.cpp -framework CoreMIDI -framework CoreAudio -framework CoreFoundation -o desktop-macos/coremidi-bridge
 MCL_COREMIDI=auto node desktop-macos/server.mjs
 ```
 
-Open the printed localhost URL. Select the Machinedrum input and output in MIDI connections, save, stop playback, then stop and restart the server with the same command. Preferences are stored by CoreMIDI endpoint unique ID in midi-preferences.json alongside the data directory. Missing endpoints require selecting available devices. Native auto mode supports three independent firmware ports (DIN A, DIN B, USB). Port 1 requires both endpoints; Ports 2 and 3 can have either direction independently disabled. Existing single-pair preferences migrate automatically. Changes apply on restart, not live.
+Open the printed localhost URL. Standalone native-MIDI host mode uses saved preferences; configure them using the app first. Legacy index mode supports `MCL_COREMIDI=inputIndex,outputIndex` (use `--list` on the bridge). Without MCL_COREMIDI, browser Web MIDI is available; do not run both modes simultaneously. Set MCL_ENCDR=1 after building the helper with `cargo build --release --manifest-path desktop-macos/encdr/Cargo.toml` to enable it in the developer host.
 
-Legacy index-based launch remains available: run `desktop-macos/coremidi-bridge --list` and set MCL_COREMIDI to the selected input and output indices separated by a comma. Without MCL_COREMIDI, the browser Web MIDI mode is available. Do not run both modes simultaneously.
+## Validation status
 
-The native helper captures arrival timestamps for tempo measurement. Output is immediate rather than timestamped. Native input traffic is not counted by browser diagnostics.
+Earlier Machinedrum MDX X.20 hardware tests passed enhanced mode, navigation, grid operations, sequencing, transport, parameter locks, displayed clock stability, playhead alignment, live pattern transitions, grid save/load and restart persistence. The user also confirmed basic ENCDR operation and resolution of the native startup issue. These results refer to the tested builds, not a complete regression pass of current master.
 
-## Optional Komplete Kontrol S-Series Mk2
+The four left views, button lighting, native workspace management, multi-port routing and reconnect paths are implemented but require complete current-build verification. Performance scene morphing and quantitative output timing under load remain unverified. Intermittent Machinedrum button events require regression testing.
 
-```sh
-cargo build --release --manifest-path desktop-macos/encdr/Cargo.toml
-MCL_ENCDR=1 MCL_COREMIDI=auto node desktop-macos/server.mjs
-```
-
-Keep NI background hardware services running. The right screen mirrors the OLED near its bottom; top buttons 5–8 are Save, Page, Shift/Menu, Load. Knobs 5–8 are MCL encoders, top buttons 1–4 their pushes. The left screen is reserved. The browser remains available with ASDF shortcuts and drag/scroll knobs.
-
-## Workspaces, backups and packaging
-
-The native Projects menu manages complete firmware storage roots (not individual firmware patterns). Existing data stays in the default data workspace; additional workspaces are stored under ~/Library/Application Support/MCL Desktop/workspaces. MIDI preferences are global. Save in firmware and stop playback before workspace operations. Copies are made with the engine stopped, and import/restore creates a separate workspace rather than overwriting the original. Clean engine shutdown creates a snapshot in the backups directory; abnormal shutdown leaves a marker and shows a warning at next launch. Backups contain saved disk data only and currently have no automatic retention policy.
-
-Build a local drag-to-Applications disk image with:
+## Packaging and completion
 
 ```sh
+bash desktop-macos/app/build.sh
 bash desktop-macos/app/package.sh
 ```
 
-This is ad-hoc-signed local packaging, not a notarized or dependency-independent distribution.
+The DMG packages the existing app; rebuild it first. Local signing is ad hoc, and copied Node may depend on non-system libraries. Public release readiness is not claimed.
 
-## TODO
-
-### Application
-- [ ] Hardware-test the latest browser controls, right-screen layout and native endpoint selection.
-- [x] Initial standalone macOS window and local bundle build script (implementation).
-- [ ] Validate native application startup, restart, shutdown and bundled helpers on macOS.
-- [x] Device reconnect, connection indicators and separate input ownership (implementation).
-- [ ] Hardware-test reconnect and transport resynchronization.
-- [x] Three native MIDI ports and independent endpoint preferences (implementation).
-- [ ] Hardware-test simultaneous multi-port routing, clock selection and optional endpoints.
-- [x] Workspace manager, import/export, stopped-engine backups and recovery warning (implementation).
-- [ ] Validate workspace operations on macOS, add backup retention and verify restoration.
-- [ ] Verify performance macros and scene morphing.
-- [ ] Measure outgoing MIDI timing under load.
-- [x] Local ad-hoc-signed DMG packaging (implementation).
-- [ ] Verify DMG build, bundle non-system runtime dependencies, Developer ID sign and notarize.
-
-### Deferred ENCDR enhancements
-- [ ] Context-sensitive parameter names, values and units.
-- [ ] Left screen functionality.
-- [ ] Remaining four encoders and 4D navigation.
-- [ ] Light Guide and performance controls.
-- [ ] Configurable button mappings and encoder sensitivity.
-
-Use a disposable project for unverified changes.
+See [completion roadmap](ROADMAP.md) and the [macOS user guide](../docs/manual/sections/macos.md). No new features are planned.
