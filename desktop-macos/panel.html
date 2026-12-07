@@ -47,17 +47,25 @@ async function nativeSettings(){
  try{
  const response=await fetch('/native-midi',{headers});if(response.status===404){ports.textContent='Native MIDI selected in Terminal. Launch with MCL_COREMIDI=auto to configure here.';return}
  const data=await response.json();if(!response.ok)throw Error(data.error);
- ports.replaceChildren();const selects={};
+ ports.replaceChildren();const selects=[];
+ const names=['Port 1 — DIN A','Port 2 — DIN B','Port 3 — USB'];
+ for(let i=0;i<3;i++){
+ const heading=document.createElement('h3');heading.textContent=names[i];ports.append(heading);
+ const pair={};selects.push(pair);
  for(const [direction,key,label] of [['IN','input','Input'],['OUT','output','Output']]){
  const row=document.createElement('label');row.className='portrow';row.append(label);
- const select=document.createElement('select');select.add(new Option('Choose device',''));
+ const select=document.createElement('select');select.add(new Option(i===0?'Choose device':'Not connected',''));
  data.devices.filter(d=>d.direction===direction).forEach(d=>select.add(new Option(d.name+' ['+d.id+']',String(d.id))));
- if(data.saved)select.value=String(data.saved[key]);selects[key]=select;row.append(select);ports.append(row);
+ const saved=data.saved?.ports?.[i]?.[key];if(saved!=null)select.value=String(saved);
+ pair[key]=select;row.append(select);ports.append(row);
  }
- const message=document.createElement('p');message.textContent=data.active?'Native endpoints active.':'No native endpoints active.';
+ const state=document.createElement('small');state.textContent=data.active?.[i]?'Configured native connection':'Not connected';ports.append(state);
+ }
+ const message=document.createElement('p');
  const apply=document.createElement('button');apply.textContent='Save MIDI selection';apply.onclick=async()=>{
- if(!selects.input.value||!selects.output.value){message.textContent='Select both endpoints.';return}
- apply.disabled=true;try{const res=await fetch('/native-midi',{method:'POST',headers,body:JSON.stringify({input:Number(selects.input.value),output:Number(selects.output.value)})});const result=await res.json();if(!res.ok)throw Error(result.error);message.textContent='Saved. Stop playback and restart MCL to apply the selected ports.'}catch(e){message.textContent=e.message}finally{apply.disabled=false}
+ if(!selects[0].input.value||!selects[0].output.value){message.textContent='Select both endpoints for Port 1.';return}
+ const config={ports:selects.map(p=>({input:p.input.value===''?null:Number(p.input.value),output:p.output.value===''?null:Number(p.output.value)}))};
+ apply.disabled=true;try{const res=await fetch('/native-midi',{method:'POST',headers,body:JSON.stringify(config)});const result=await res.json();if(!res.ok)throw Error(result.error);message.textContent='Saved. Stop playback and restart MCL to apply the selected ports.'}catch(e){message.textContent=e.message}finally{apply.disabled=false}
  };ports.append(apply,message);
  }catch(e){ports.textContent='CoreMIDI: '+e.message}
 }
