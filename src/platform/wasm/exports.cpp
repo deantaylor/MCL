@@ -1269,6 +1269,35 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
 }
 // Called before ordinary kit/mixer CC handling; held-step edits must not
 // mutate the underlying kit. Only the matching focused MD track is consumed.
+// The incoming encoder value is in the machine's native parameter domain.
+// Compare against exact playable scale pitches in that same domain, avoiding
+// the upward bias and invalid sentinel of note_from_pitch_lock(raw).
+static bool monome_snap_pitch(uint8_t track, SeqStepTrackRef &tr, uint8_t raw,
+                              uint8_t &pitch, int16_t &degree) {
+    auto &h = monome_harmony_for(track, tr);
+    const auto *scale = scales[monome_applied_scale];
+    if (!scale || !scale->size) return false;
+    const int base = monome_base(h, monome_applied_root, monome_applied_octave);
+    const int relative = -base;
+    int first_oct = relative / 12;
+    if (relative % 12 < 0) --first_oct;
+    int best_distance = 128, best_note = 128;
+    for (int oct = first_oct; oct <= first_oct + 11; ++oct) {
+        for (int i = 0; i < scale->size; ++i) {
+            const int d = oct * scale->size + i;
+            const int note = monome_degree_note(d, scale, base);
+            const uint8_t candidate = monome_exact_pitch(tr, note);
+            if (candidate == 255) continue;
+            const int delta = int(candidate) - int(raw);
+            const int distance = delta < 0 ? -delta : delta;
+            if (distance < best_distance || (distance == best_distance && note < best_note)) {
+                best_distance = distance; best_note = note;
+                pitch = candidate; degree = int16_t(d);
+            }
+        }
+    }
+    return best_distance < 128;
+}
 bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
     if (!monome_held || !monome_seq_ready()) return false;
     uint8_t track = 255, param = 255;
@@ -1276,16 +1305,24 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
         track != monome_focus) return false;
     auto tr = seq_step_track_for(track);
     if (param >= tr.lock_param_count()) return false;
+    const bool snap = tr.uses_note_pitch() && param == tr.pitch_lock_param_id();
+    uint8_t pitch = value;
+    int16_t degree = 0;
+    if (snap && !monome_snap_pitch(track, tr, value, pitch, degree)) {
+        // Consume an unrepresentable pitch edit rather than changing the kit.
+        return true;
+    }
+    bool dirty = false;
     for (uint8_t step = 0; step < tr.length() && step < 64; ++step) {
-        uint64_t bit = uint64_t(1) << step;
-        if (monome_held & bit) {
-            monome_delete_on_release &= ~bit;
-            if (tr.set_track_locks(step, param, value)) {
-                if (tr.uses_note_pitch() && param == tr.pitch_lock_param_id()) monome_harmony[track].steps[step].valid = false;
-                monome_dirty(track);
-            }
+        const uint64_t bit = uint64_t(1) << step;
+        if (!(monome_held & bit)) continue;
+        monome_delete_on_release &= ~bit;
+        if (tr.set_track_locks(step, param, pitch)) {
+            if (snap) monome_harmony[track].steps[step] = {degree, pitch, true};
+            dirty = true;
         }
     }
+    if (dirty) monome_dirty(track);
     return true;
 }
 
