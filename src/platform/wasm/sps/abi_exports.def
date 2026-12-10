@@ -41,3 +41,10 @@ MCL_WASM_EXPORT("monome_track", "mcl_monome_track", optional, "uint32_t mcl_mono
 MCL_WASM_EXPORT("monome_queued", "mcl_monome_queued", optional, "uint32_t mcl_monome_queued(int32_t track, int32_t row);")
 MCL_WASM_EXPORT("monome_clock", "mcl_monome_clock", optional, "uint32_t mcl_monome_clock(void);")
 MCL_WASM_EXPORT("monome_action", "mcl_monome_action", optional, "uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save);")
+
+MCL_WASM_EXPORT("monome_seq_focus", "mcl_monome_seq_focus", optional, "uint32_t mcl_monome_seq_focus(void);")
+MCL_WASM_EXPORT("monome_seq_step", "mcl_monome_seq_step", optional, "uint32_t mcl_monome_seq_step(int32_t step);")
+MCL_WASM_EXPORT("monome_seq_note", "mcl_monome_seq_note", optional, "uint32_t mcl_monome_seq_note(int32_t degree);")
+MCL_WASM_EXPORT("monome_tonal", "mcl_monome_tonal", optional, "uint32_t mcl_monome_tonal(int32_t root, int32_t scale, int32_t octave);")
+MCL_WASM_EXPORT("monome_seq_release", "mcl_monome_seq_release", optional, "uint32_t mcl_monome_seq_release(void);")
+MCL_WASM_EXPORT("monome_seq_key", "mcl_monome_seq_key", optional, "uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note, int32_t down);")

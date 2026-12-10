@@ -21,10 +21,24 @@ export function renderGrid(state, pulse=true) {
   for(let x=0;x<16;x++)out[96+x]=state.clock===x?15:x%4===0?4:1;
   return out;
 }
+export function renderSequence(state) {
+  const out=Array(128).fill(0);
+  if(state.focus===255)return out;
+  for(let y=0;y<(state.tonal?7:4);y++)for(let x=0;x<16;x++){
+    const step=state.tonal?state.page*16+x:y*16+x;
+    if(step>=state.length)continue;
+    const v=state.steps[step]>>>0;
+    const note=state.tonal?state.notes[6-y]:-1;
+    if(state.tonal&&note===255)continue;
+    const active=(v&1)!==0&&(!state.tonal||((v>>>8)&255)===note);
+    out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:x%4===0?2:1;
+  }
+  return out;
+}
 // serialosc is external; no native dependency or additional playback engine.
 export class Monome {
-  constructor({onKey,deviceId,log=console.log}={}) {
-    this.onKey=onKey;this.deviceId=deviceId;this.log=log;this.socket=dgram.createSocket('udp4');this.port=0;this.device=null;this.last=null;this.state=null;this.closed=false;
+  constructor({onKey,onDisconnect,deviceId,log=console.log}={}) {
+    this.onKey=onKey;this.onDisconnect=onDisconnect;this.deviceId=deviceId;this.log=log;this.socket=dgram.createSocket('udp4');this.port=0;this.device=null;this.last=null;this.state=null;this.closed=false;
     this.socket.on('error',e=>log('Monome: '+e.message));
     this.socket.on('message',(b,r)=>{if(r.address!=='127.0.0.1')return;try{this.receive(decodeOsc(b),r.port)}catch{}});
     this.socket.bind(0,'127.0.0.1',()=>{if(this.closed)return;this.port=this.socket.address().port;this.discover();this.timer=setInterval(()=>{this.discover();this.paint()},250)});
@@ -32,7 +46,7 @@ export class Monome {
   send(port,address,...args){if(!this.closed&&this.port)this.socket.send(osc(address,...args),port,'127.0.0.1',()=>{})}
   discover(){
     if(!this.device||Date.now()-this.device.seen>3000){
-      if(this.device){this.device=null;this.last=null}
+      if(this.device){this.device=null;this.last=null;this.onDisconnect?.()}
       this.send(12002,'/serialosc/list','127.0.0.1',this.port);
     }else this.send(this.device.port,'/sys/info','127.0.0.1',this.port);
   }
@@ -58,7 +72,7 @@ export class Monome {
   update(state){this.state=state;this.paint()}
   paint(){
     if(!this.device?.ready||!this.state)return;
-    const leds=renderGrid(this.state,Math.floor(Date.now()/250)%2===0);
+    const leds=this.state.view==='seq'?renderSequence(this.state):renderGrid(this.state,Math.floor(Date.now()/250)%2===0);
     if(this.last&&leds.every((v,i)=>v===this.last[i]))return;
     for(const x of [0,8]){
       const block=[];for(let y=0;y<8;y++)block.push(...leds.slice(y*16+x,y*16+x+8));

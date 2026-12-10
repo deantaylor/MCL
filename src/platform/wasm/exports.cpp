@@ -34,6 +34,9 @@
 #include "GridTrack.h"
 #include "Grid/GridTask.h"
 #include "Grid/MCLActions.h"
+#include "GUI/Pages/Sequencer/SeqPages.h"
+#include "Sequencer/SeqStepTrackRef.h"
+#include "Sequencer/SeqDefines.h"
 #include "Drivers/MD/GridTracks/MDTrack.h"
 #include "GUI/MCLMenus.h"
 #include "ResourceManager.h"
@@ -907,4 +910,144 @@ extern "C" uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save) 
 #else
     return 0;
 #endif
+}
+
+// Monome sequencer edits use the same track backend as the MD step editor.
+// One focused MD track; held steps are independent of the MD trig interface.
+static uint64_t monome_held = 0;
+static uint64_t monome_delete_on_release = 0;
+static uint8_t monome_focus = 255;
+static uint8_t monome_model_focus = 255;
+static uint32_t monome_model = 0;
+static bool monome_editor = false;
+static uint8_t monome_root = 0, monome_scale = 0, monome_octave = 0;
+static void monome_dirty(uint8_t track) {
+#if MCL_FEATURE_HOST_ARRANGER
+    mcl_arrangement.markRuntimePrivateSourceEdited(track);
+#else
+    (void)track;
+#endif
+}
+static void monome_release() {
+    if (monome_editor && MD.connected && device_manager.primary_device() == &MD &&
+        monome_focus < 16) {
+        auto tr = seq_step_track_for(monome_focus);
+        tr.end_param_editor();
+        tr.set_live_param_update(true);
+    }
+    monome_held = monome_delete_on_release = 0;
+    monome_editor = false;
+    monome_focus = 255;
+}
+static bool monome_seq_ready() {
+    if (!monome_ready() || MD.currentTrack >= 16 || !seq_step_tracks_available()) {
+        monome_release();
+        return false;
+    }
+    if (monome_focus < 16 && (monome_focus != MD.currentTrack ||
+        monome_model != MD.kit.models[MD.currentTrack])) monome_release();
+    return true;
+}
+extern "C" uint32_t mcl_monome_seq_focus(void) {
+    if (!monome_seq_ready()) return 0xffffffffu;
+    auto tr = seq_step_track_for(MD.currentTrack);
+    return uint32_t(MD.currentTrack) | (uint32_t(tr.uses_note_pitch()) << 8) |
+           (uint32_t(tr.length()) << 16) | (uint32_t(tr.step_count()) << 24);
+}
+extern "C" uint32_t mcl_monome_seq_step(int32_t step) {
+    if (!monome_seq_ready() || step < 0 || step >= 64) return 0xffffffffu;
+    auto tr = seq_step_track_for(MD.currentTrack);
+    if (step >= tr.length()) return 0xffffffffu;
+    uint32_t note = 255;
+    if (tr.uses_note_pitch()) {
+        auto p = tr.pitch_lock_param_id();
+        if (p < tr.lock_param_count()) {
+            auto pitch = tr.get_track_lock_implicit(step, p);
+            if (pitch > 127) pitch = tr.default_pitch_lock();
+            if (pitch <= 127) note = tr.note_from_pitch_lock(pitch);
+        }
+    }
+    return uint32_t(tr.get_step(step, MASK_PATTERN)) |
+           (uint32_t((monome_held >> step) & 1u) << 1) | (note << 8);
+}
+extern "C" uint32_t mcl_monome_seq_note(int32_t degree) {
+    if (!monome_seq_ready() || degree < 0 || degree >= 7) return 255;
+    auto tr = seq_step_track_for(MD.currentTrack);
+    if (!tr.uses_note_pitch()) return 255;
+    const scale_t *scale = scales[monome_scale];
+    if (!scale || !scale->size) return 255;
+    uint16_t note = monome_root + 12 * monome_octave +
+        12 * (degree / scale->size) + scale->pitches[degree % scale->size];
+    if (note > 127 || tr.pitch_lock_from_note(note) == 255) return 255;
+    return note;
+}
+// Host-only development entry, not a Monome control assignment.
+extern "C" uint32_t mcl_monome_tonal(int32_t root, int32_t scale, int32_t octave) {
+    if (root < 0 || root > 11 || scale < 0 || scale >= 24 || octave < 0 || octave > 8) return 0;
+    monome_release();
+    monome_root = root; monome_scale = scale; monome_octave = octave;
+    return 1;
+}
+extern "C" uint32_t mcl_monome_seq_release(void) {
+    monome_release(); return 1;
+}
+extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note, int32_t down) {
+    if (!monome_seq_ready() || track != MD.currentTrack || step < 0 || step >= 64 ||
+        (down != 0 && down != 1)) return 0;
+    auto tr = seq_step_track_for(track);
+    if (step >= tr.length()) { monome_release(); return 0; }
+    const uint64_t bit = uint64_t(1) << step;
+    if (!down) {
+        if (!(monome_held & bit)) return 0;
+        if (monome_delete_on_release & bit) {
+            tr.clear_step(step); monome_dirty(track);
+        }
+        monome_held &= ~bit; monome_delete_on_release &= ~bit;
+        if (!monome_held) monome_release();
+        return 1;
+    }
+    if (monome_held & bit) return 0;
+    const bool tonal = tr.uses_note_pitch();
+    uint8_t pitch = 255, param = 255;
+    if (tonal) {
+        if (note < 0 || note > 127) return 0;
+        pitch = tr.pitch_lock_from_note(note);
+        param = tr.pitch_lock_param_id();
+        if (pitch == 255 || param >= tr.lock_param_count()) return 0;
+    } else if (note != -1) return 0;
+    grid_task.service_host_arranger_load_before_edit();
+    bool existing = tr.get_step(step, MASK_PATTERN);
+    bool same = existing && (!tonal || ((mcl_monome_seq_step(step) >> 8) & 255) == uint32_t(note));
+    if (same) monome_delete_on_release |= bit;
+    else {
+        if (tonal && !tr.set_track_locks(step, param, pitch)) return 0;
+        tr.set_step(step, MASK_PATTERN, true);
+        monome_dirty(track);
+    }
+    monome_focus = track; monome_model = MD.kit.models[track];
+    monome_held |= bit;
+    uint8_t params[SPS_PARAMS_PER_TRACK];
+    memset(params, 255, sizeof(params));
+    tr.get_step_locks(step, params, true);
+    tr.set_live_param_update(false);
+    monome_editor = tr.begin_param_editor(params, sizeof(params));
+    return 1;
+}
+// Called before ordinary kit/mixer CC handling; held-step edits must not
+// mutate the underlying kit. Only the matching focused MD track is consumed.
+bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
+    if (!monome_held || !monome_seq_ready()) return false;
+    uint8_t track = 255, param = 255;
+    if (!seq_step_tracks_parse_kit_cc(channel, cc, &track, &param) ||
+        track != monome_focus) return false;
+    auto tr = seq_step_track_for(track);
+    if (param >= tr.lock_param_count()) return false;
+    for (uint8_t step = 0; step < tr.length() && step < 64; ++step) {
+        uint64_t bit = uint64_t(1) << step;
+        if (monome_held & bit) {
+            monome_delete_on_release &= ~bit;
+            if (tr.set_track_locks(step, param, value)) monome_dirty(track);
+        }
+    }
+    return true;
 }
