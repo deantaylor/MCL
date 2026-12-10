@@ -945,9 +945,12 @@ static uint8_t monome_root = 0, monome_scale = 1, monome_octave = 0;
 static bool monome_enabled = false, monome_tonal_mode = false;
 static uint64_t monome_consumed_keys = 0;
 static bool monome_quantize_pending = false;
+static int monome_octave_pending = 0;
 static const char *const monome_scale_names[] = {"CHROMATIC","MAJOR","DORIAN","PHRYGIAN","LYDIAN","MIXOLYDIAN","MINOR","LOCRIAN","HARM MIN","MELOD MIN","MAJ PENT","MIN PENT","SUS PENT","IN SEN","BLUES","MAJ BEBOP","DOM BEBOP","MIN BEBOP","MAJ TRIAD","MIN TRIAD","MAJ7","DOM7","MIN7","MAJ9"};
 extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
     monome_enabled = enabled != 0;
+    monome_quantize_pending = false;
+    monome_octave_pending = 0;
     monome_tonal_mode = false;
     monome_consumed_keys = 0;
     return 1;
@@ -997,8 +1000,8 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
     switch (key) {
     case MDX_KEY_LEFT: monome_root = (monome_root + 11) % 12; monome_tonal_popup("KEY", roots[monome_root]); break;
     case MDX_KEY_RIGHT: monome_root = (monome_root + 1) % 12; monome_tonal_popup("KEY", roots[monome_root]); break;
-    case MDX_KEY_UP: if (monome_octave < 8) ++monome_octave; snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
-    case MDX_KEY_DOWN: if (monome_octave > 0) --monome_octave; snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
+    case MDX_KEY_UP: if (monome_octave < 8) { ++monome_octave; ++monome_octave_pending; } snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
+    case MDX_KEY_DOWN: if (monome_octave > 0) { --monome_octave; --monome_octave_pending; } snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
     case MDX_KEY_SCALE: monome_scale = (monome_scale + 1) % 24; monome_quantize_pending = true; monome_tonal_popup("SCALE",monome_scale_names[monome_scale]); break;
     default: return false;
     }
@@ -1035,8 +1038,11 @@ static bool monome_seq_ready() {
 // Quantize active trigs only, across live MD tracks. Run between host
 // ticks, not inside the incoming MIDI key callback.
 extern "C" uint32_t mcl_monome_quantize_pending(void) {
-    if (!monome_quantize_pending) return 0;
+    const bool quantize = monome_quantize_pending;
+    const int transpose = 12 * monome_octave_pending;
+    if (!quantize && !transpose) return 0;
     monome_quantize_pending = false;
+    monome_octave_pending = 0;
     if (!monome_ready() || !seq_step_tracks_available()) return 0;
     grid_task.service_host_arranger_load_before_edit();
     const scale_t *scale = scales[monome_scale];
@@ -1055,7 +1061,7 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
             bool in_scale = false;
             for (uint8_t d = 0; d < scale->size; ++d)
                 if (scale->pitches[d] == pc) { in_scale = true; break; }
-            if (!in_scale) continue;
+            if (quantize && !in_scale) continue;
             const uint8_t pitch = tr.pitch_lock_from_note(n);
             if (pitch <= 127 && tr.note_from_pitch_lock(pitch) == n)
                 playable[n] = pitch;
@@ -1068,12 +1074,17 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
             if (pitch > 127) { ++missed; continue; }
             const int note = tr.note_from_pitch_lock(pitch);
             if (note > 127) { ++missed; continue; }
-            if (playable[note] != 255) continue;
+            const int target = note + transpose;
+            if (target < 0 || target > 127) { ++missed; continue; }
+            if (!transpose && playable[note] != 255) continue;
             int best = -1, distance = 128;
             // Ascending search resolves equal distances toward lower pitch.
             for (int n = 0; n < 128; ++n) {
                 if (playable[n] == 255) continue;
-                const int d = n > note ? n - note : note - n;
+                // An octave move must preserve pitch class and interval.
+                // Never substitute a different pitch at the machine limit.
+                if (transpose && !quantize && n != target) continue;
+                const int d = n > target ? n - target : target - n;
                 if (d < distance) { best = n; distance = d; }
             }
             if (best < 0 || !tr.set_track_locks(step, param, playable[best])) {
@@ -1085,7 +1096,7 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
     }
     if (missed) {
         char msg[32];
-        snprintf(msg, sizeof(msg), "SCALE: %u SKIPPED", unsigned(missed));
+        snprintf(msg, sizeof(msg), "%s: %u SKIPPED", transpose ? "OCT" : "SCALE", unsigned(missed));
         MD.popup_text(msg, monome_tonal_mode ? 1 : 0);
     }
     return changed;
@@ -1133,10 +1144,11 @@ extern "C" uint32_t mcl_monome_seq_note(int32_t degree) {
         }
         int distance = oct - monome_octave;
         if (distance < 0) distance = -distance;
-        if (valid > best_count || (valid == best_count && distance < best_distance)) {
+        if (valid > 0 && (best_count <= 0 || distance < best_distance || (distance == best_distance && valid > best_count))) {
             best_oct = oct; best_count = valid; best_distance = distance;
         }
     }
+    if (best_oct < 0) return 255;
     int note = monome_root + 12 * best_oct + 12 * (degree / scale->size) +
                scale->pitches[degree % scale->size];
     return note <= 127 && tr.pitch_lock_from_note(note) != 255 ? note : 255;
