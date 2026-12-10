@@ -59,3 +59,5 @@ MCL_WASM_EXPORT("monome_grid_press", "mcl_monome_grid_press", optional, "uint32_
 
 MCL_WASM_EXPORT("monome_enable", "mcl_monome_enable", optional, "uint32_t mcl_monome_enable(uint32_t enabled);")
 MCL_WASM_EXPORT("monome_seq_page", "mcl_monome_seq_page", optional, "uint32_t mcl_monome_seq_page(void);")
+
+MCL_WASM_EXPORT("monome_quantize_pending", "mcl_monome_quantize_pending", optional, "uint32_t mcl_monome_quantize_pending(void);")
