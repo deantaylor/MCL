@@ -13,9 +13,9 @@ test('adaptive sequence renderer',()=>{
  const steps=Array(64).fill(0);steps[2]=1|(4<<8);
  let state={focus:0,tonal:true,length:16,playhead:255,page:0,notes:[0,2,4,5,7,9,11,12],steps};
  assert.equal(renderSequence(state)[5*16+2],15);
- assert.equal(renderSequence(state)[2],1);
- assert.equal(renderSequence(state)[0],1);
- assert.equal(renderSequence(state)[4],1);
+ assert.equal(renderSequence(state)[2],0);
+ assert.equal(renderSequence(state)[0],0);
+ assert.equal(renderSequence(state)[4],0);
  state={...state,tonal:false,length:64};assert.equal(renderSequence(state)[2],15);
  assert.deepEqual(renderSequence(state).slice(64),Array(64).fill(0));
 });
@@ -24,4 +24,10 @@ test('launcher clock shows 16 steps plus dim bar marker',()=>{
  const state={offset:0,rows:Array(6).fill(0),tracks:Array(16).fill(0xffffffff),queued:Array(6).fill(0),clock:0};
  for(let step=0;step<64;step++){state.clock=step;const expected=Array(16).fill(0);expected[Math.floor(step/16)]=3;expected[step%16]=15;assert.deepEqual(renderGrid(state).slice(96,112),expected)}
  state.clock=255;assert.deepEqual(renderGrid(state).slice(96,112),Array(16).fill(0));
+});
+
+test('empty sequencer cells stay dark except at playhead',()=>{
+ const state={focus:0,tonal:false,length:64,playhead:17,page:0,steps:Array(64).fill(0)};
+ const expected=Array(128).fill(0);expected[17]=7;
+ assert.deepEqual(renderSequence(state),expected);
 });

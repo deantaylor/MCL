@@ -35,7 +35,7 @@ export function renderSequence(state) {
     const note=state.tonal?state.notes[7-y]:-1;
     if(state.tonal&&note===255)continue;
     const active=(v&1)!==0&&(!state.tonal||((v>>>8)&255)===note);
-    out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:1;
+    out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:0;
   }
   return out;
 }
