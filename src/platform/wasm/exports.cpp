@@ -916,8 +916,8 @@ extern "C" uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save) 
 // One focused MD track; held steps are independent of the MD trig interface.
 static uint64_t monome_held = 0;
 static uint64_t monome_delete_on_release = 0;
+static uint32_t monome_pressed_at[64] = {};
 static uint8_t monome_focus = 255;
-static uint8_t monome_model_focus = 255;
 static uint32_t monome_model = 0;
 static bool monome_editor = false;
 static uint8_t monome_root = 0, monome_scale = 0, monome_octave = 0;
@@ -929,10 +929,10 @@ static void monome_dirty(uint8_t track) {
 #endif
 }
 static void monome_release() {
-    if (monome_editor && MD.connected && device_manager.primary_device() == &MD &&
+    if (monome_focus < 16 && MD.connected && device_manager.primary_device() == &MD &&
         monome_focus < 16) {
         auto tr = seq_step_track_for(monome_focus);
-        tr.end_param_editor();
+        if (monome_editor) tr.end_param_editor();
         tr.set_live_param_update(true);
     }
     monome_held = monome_delete_on_release = 0;
@@ -999,7 +999,7 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     const uint64_t bit = uint64_t(1) << step;
     if (!down) {
         if (!(monome_held & bit)) return 0;
-        if (monome_delete_on_release & bit) {
+        if ((monome_delete_on_release & bit) && uint32_t(read_clock_ms() - monome_pressed_at[step]) < 300u) {
             tr.clear_step(step); monome_dirty(track);
         }
         monome_held &= ~bit; monome_delete_on_release &= ~bit;
@@ -1026,6 +1026,7 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     }
     monome_focus = track; monome_model = MD.kit.models[track];
     monome_held |= bit;
+    monome_pressed_at[step] = read_clock_ms();
     uint8_t params[SPS_PARAMS_PER_TRACK];
     memset(params, 255, sizeof(params));
     tr.get_step_locks(step, params, true);
