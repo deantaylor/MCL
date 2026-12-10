@@ -1,10 +1,9 @@
 // Temporary command-line controls for bench testing; no physical key bindings.
 const [url,op,...args]=process.argv.slice(2);
-if(!url||!op){console.error('Usage: node desktop-macos/monome-control.mjs http://127.0.0.1:PORT grid|seq|page|offset|load|save|tonal|release [args]');process.exit(1)}
+if(!url||!op){console.error('Usage: node desktop-macos/monome-control.mjs http://127.0.0.1:PORT page|offset|load|save|tonal|release [args]');process.exit(1)}
 const u=new URL(url);if(u.protocol!=='http:'||u.hostname!=='127.0.0.1'||!u.port)throw Error('Use printed loopback server URL');
 const msg={type:'monomeAction'};
-if(op==='grid'||op==='seq')Object.assign(msg,{op:'view',view:op});
-else if(op==='page')Object.assign(msg,{op,page:Number(args[0])});
+if(op==='page')Object.assign(msg,{op,page:Number(args[0])});
 else if(op==='offset')Object.assign(msg,{op,row:Number(args[0])});
 else if(op==='load'||op==='save')Object.assign(msg,{op,row:Number(args[0]),mask:args[1]===undefined?65535:Number(args[1])});
 else if(op==='tonal')Object.assign(msg,{op,root:Number(args[0]),scale:Number(args[1]),octave:Number(args[2])});

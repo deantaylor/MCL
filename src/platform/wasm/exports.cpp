@@ -1052,3 +1052,8 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
     }
     return true;
 }
+
+// Follow MCL's actual MD step-record state, not the physical REC key edge.
+extern "C" uint32_t mcl_monome_step_record(void) {
+    return monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE && !SeqPage::recording;
+}
