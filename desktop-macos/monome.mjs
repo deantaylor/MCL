@@ -51,8 +51,8 @@ export function renderSequence(state) {
     if(state.playhead!==255&&x===state.playhead%16)
       for(let y=0;y<8;y++)out[y*16+x]=Math.floor(state.playhead/16)===state.page?7:2;
     if(v&1){
-      const note=(v>>>8)&255,degree=(v>>>16)&255,y=degree>=1&&degree<=8?8-degree:sequenceNoteRow(state.notes,note);
-      const exact=state.notes[7-y]===note&&note!==255;
+      const note=(v>>>8)&255,degree=(v>>>16)&255,y=degree>=1&&degree<=8?8-degree:degree===9?7:degree===10?0:sequenceNoteRow(state.notes,note);
+      const exact=degree!==9&&degree!==10&&state.notes[7-y]===note&&note!==255;
       out[y*16+x]=(v&2)?12:exact?15:5;
     }
   }

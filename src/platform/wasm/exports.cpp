@@ -950,6 +950,7 @@ struct MonomeDegree { int16_t degree; uint8_t pitch; bool valid; };
 struct MonomeHarmonyTrack {
     MonomeDegree steps[64];
     int base_octave;
+    int view_degree;
     uint32_t model;
     bool valid;
 };
@@ -983,6 +984,7 @@ static void monome_tonal_popup(const char *label, const char *value) {
     snprintf(message, sizeof(message), "%s: %s", label, value);
     MD.popup_text(message, 1);
 }
+static bool monome_scroll_pitch(int direction);
 // Invoked at the physical MD key boundary, before SCALE/fill processing.
 bool mcl_monome_tonal_key(uint8_t key, bool release) {
     if (!monome_enabled || key >= 64) return false;
@@ -1014,7 +1016,20 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
         return true;
     }
     if (monome_consumed_keys & bit) return true;
-    if (!monome_tonal_mode) return false;
+    if (!monome_tonal_mode) {
+        if ((key == MDX_KEY_UP || key == MDX_KEY_DOWN) &&
+            !key_interface.is_key_down(MDX_KEY_FUNC) &&
+            !key_interface.is_key_down(MDX_KEY_PATSONG) &&
+            !key_interface.is_key_down(MDX_KEY_SCALE) &&
+            !key_interface.is_key_down(MDX_KEY_YES) &&
+            !key_interface.is_key_down(MDX_KEY_NO) &&
+            !note_interface.notes_on && !monome_held &&
+            !SeqPage::show_seq_menu && SeqPage::mask_type == MASK_PATTERN &&
+            monome_scroll_pitch(key == MDX_KEY_UP ? 1 : -1)) {
+            monome_consumed_keys |= bit; return true;
+        }
+        return false;
+    }
     if (key_interface.is_key_down(MDX_KEY_FUNC) || key_interface.is_key_down(MDX_KEY_PATSONG))
         return false;
     if (monome_held || note_interface.notes_on) return false;
@@ -1092,6 +1107,24 @@ static MonomeHarmonyTrack &monome_harmony_for(uint8_t track, SeqStepTrackRef &tr
 }
 static int monome_base(const MonomeHarmonyTrack &h, int root, int octave) {
     return root + 12 * (h.base_octave + octave);
+}
+static bool monome_scroll_pitch(int direction) {
+    if (!monome_seq_ready()) return false;
+    auto tr = seq_step_track_for(MD.currentTrack);
+    if (!tr.uses_note_pitch()) return false;
+    auto &h = monome_harmony_for(MD.currentTrack, tr);
+    const auto *scale = scales[monome_applied_scale];
+    const int base = monome_base(h, monome_applied_root, monome_applied_octave);
+    const int next = h.view_degree + direction;
+    if (next < -512 || next > 512) return true;
+    // Keep at least one playable row in the viewport.
+    for (int d = 0; d < 8; ++d) {
+        if (monome_exact_pitch(tr, monome_degree_note(next + d, scale, base)) != 255) {
+            h.view_degree = next;
+            break;
+        }
+    }
+    return true;
 }
 static uint8_t monome_step_pitch(SeqStepTrackRef &tr, uint8_t step, uint8_t param) {
     auto p = tr.get_track_lock_implicit(step, param);
@@ -1190,7 +1223,8 @@ extern "C" uint32_t mcl_monome_seq_step(int32_t step) {
     uint32_t row = 0;
     if (tr.uses_note_pitch()) {
         auto &entry = monome_observe(MD.currentTrack, uint8_t(step), tr);
-        if (entry.valid && entry.degree >= 0 && entry.degree < 8) row = entry.degree + 1;
+        const int relative = entry.degree - monome_harmony[MD.currentTrack].view_degree;
+        if (entry.valid) row = relative < 0 ? 9 : relative >= 8 ? 10 : relative + 1;
     }
     return uint32_t(tr.get_step(step, MASK_PATTERN)) |
            (uint32_t((monome_held >> step) & 1u) << 1) | (note << 8) | (row << 16);
@@ -1204,7 +1238,7 @@ extern "C" uint32_t mcl_monome_seq_note(int32_t degree) {
     const scale_t *scale = scales[monome_scale];
     if (!scale || !scale->size) return 255;
     const auto &h = monome_harmony_for(MD.currentTrack, tr);
-    const int note = monome_degree_note(degree, scale,
+    const int note = monome_degree_note(degree + h.view_degree, scale,
         monome_base(h, monome_root_offset, monome_octave));
     return monome_exact_pitch(tr, note) == 255 ? 255 : note;
 }

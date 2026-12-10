@@ -57,3 +57,9 @@ test('stable degree row stays visible even when target pitch exceeds machine ran
  s.steps[2]=1|(0<<8)|(8<<16);assert.equal(renderSequence(s)[2],5);
  s.steps[2]=1|(16<<8)|(3<<16);assert.equal(renderSequence(s)[5*16+2],15);
 });
+
+test('off-window degree indicators stay at corresponding pitch edge',()=>{
+ const s={focus:0,tonal:true,length:16,page:0,playhead:255,steps:Array(64).fill(0),notes:[12,14,16,17,19,21,23,24]};
+ s.steps[2]=1|(0<<8)|(9<<16);s.steps[3]=1|(36<<8)|(10<<16);
+ assert.equal(renderSequence(s)[7*16+2],5);assert.equal(renderSequence(s)[3],5);
+});
