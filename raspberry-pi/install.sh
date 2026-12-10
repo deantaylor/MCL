@@ -37,6 +37,10 @@ if [ "$DEPS" = 1 ]; then
         trap 'rm -rf "$TMP"' EXIT
         git clone --depth 1 https://github.com/monome/libmonome.git "$TMP/libmonome"
         cd "$TMP/libmonome"
+        # Examples (including test_arc) are not needed by serialosc.
+        # Newer compilers can reject their warnings under upstream -Werror.
+        # Keep the library and protocol modules; omit only example programs.
+        sed -i '/^[[:space:]]*# win32 doesn.t have nanosleep()/,+2d' wscript
         ./waf configure
         ./waf
         sudo ./waf install
