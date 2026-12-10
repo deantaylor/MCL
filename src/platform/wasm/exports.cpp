@@ -985,6 +985,17 @@ static void monome_tonal_popup(const char *label, const char *value) {
     MD.popup_text(message, 1);
 }
 static bool monome_scroll_pitch(int direction);
+uint8_t mcl_monome_held_step() {
+    if (!monome_enabled || !monome_held || monome_focus >= 16 ||
+        mcl.currentPage() != SEQ_STEP_PAGE || SeqPage::recording ||
+        !SeqPage::active_device_is_md() || MD.currentTrack != monome_focus ||
+        seq_primary_track_index() != monome_focus ||
+        MD.kit.models[monome_focus] != monome_model) return 255;
+    for (uint8_t step = 0; step < 64; ++step)
+        if (monome_held & (uint64_t(1) << step)) return step;
+    return 255;
+}
+
 // Invoked at the physical MD key boundary, before SCALE/fill processing.
 bool mcl_monome_tonal_key(uint8_t key, bool release) {
     if (!monome_enabled || key >= 64) return false;
@@ -998,6 +1009,7 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
     if (!eligible && !monome_tonal_mode) return false;
     if (release) return false;
     if (monome_consumed_keys & bit) return true;
+    if (monome_held) return false; // Native held-step controls take precedence.
     if (monome_tonal_mode && key == MDX_KEY_NO) {
         monome_tonal_mode = false;
         monome_consumed_keys |= bit;
@@ -1057,7 +1069,16 @@ static void monome_dirty(uint8_t track) {
     (void)track;
 #endif
 }
+void mcl_monome_step_edited() {
+    const auto step = mcl_monome_held_step();
+    if (step == 255) return;
+    monome_delete_on_release = 0;
+    monome_dirty(monome_focus);
+}
 static void monome_release() {
+    const bool was_held = monome_held != 0;
+    if (was_held && mcl.currentPage() == SEQ_STEP_PAGE && SeqPage::active_device_is_md() &&
+        MD.connected) seq_step_page.monome_end_hold();
     if (monome_focus < 16 && MD.connected && device_manager.primary_device() == &MD &&
         monome_focus < 16) {
         auto tr = seq_step_track_for(monome_focus);
@@ -1273,7 +1294,10 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
         if (!monome_held) monome_release();
         return 1;
     }
-    if (monome_held & bit) return 0;
+    if (monome_held || note_interface.notes_on || SeqPage::show_seq_menu ||
+        SeqPage::mask_type != MASK_PATTERN || mcl.currentPage() != SEQ_STEP_PAGE ||
+        SeqPage::recording || !SeqPage::active_device_is_md() ||
+        seq_primary_track_index() != track) return 0;
     const bool tonal = tr.uses_note_pitch();
     uint8_t pitch = 255, param = 255;
     if (tonal) {
@@ -1303,6 +1327,7 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     tr.get_step_locks(step, params, true);
     tr.set_live_param_update(false);
     monome_editor = tr.begin_param_editor(params, sizeof(params));
+    seq_step_page.monome_begin_hold(uint8_t(step));
     return 1;
 }
 // Called before ordinary kit/mixer CC handling; held-step edits must not
@@ -1337,7 +1362,7 @@ static bool monome_snap_pitch(uint8_t track, SeqStepTrackRef &tr, uint8_t raw,
     return best_distance < 128;
 }
 bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
-    if (!monome_held || !monome_seq_ready()) return false;
+    if (!monome_held || !monome_seq_ready() || mcl_monome_held_step() == 255) return false;
     uint8_t track = 255, param = 255;
     if (!seq_step_tracks_parse_kit_cc(channel, cc, &track, &param) ||
         track != monome_focus) return false;
@@ -1360,7 +1385,10 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
             dirty = true;
         }
     }
-    if (dirty) monome_dirty(track);
+    if (dirty) {
+        monome_dirty(track);
+        if (snap) seq_step_page.monome_sync_pitch(pitch);
+    }
     return true;
 }
 

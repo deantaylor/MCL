@@ -1067,6 +1067,10 @@ bool SeqPage::handleEvent(gui_event_t *event) {
       return seq_menu_page.handleEvent(event);
     }
     uint8_t key = event->source;
+    #if defined(__wasm__)
+    extern uint8_t mcl_monome_held_step();
+    if (mcl_monome_held_step() != 255) return false;
+    #endif
     if (note_interface.get_first_md_note() != 255) {
       return false;
     }

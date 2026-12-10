@@ -55,6 +55,11 @@ public:
   virtual void loop();
   virtual void cleanup();
   void send_locks(uint8_t step);
+#if defined(__wasm__)
+  void monome_begin_hold(uint8_t step);
+  void monome_end_hold();
+  void monome_sync_pitch(uint8_t pitch);
+#endif
   bool close_mask_mode();
   bool toggle_mask(uint8_t mask, bool func_down);
   bool should_suppress_mask_shortcut(uint8_t mask);
