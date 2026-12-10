@@ -29,7 +29,6 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         controller.target = self
         controller.state = controllerEnabled ? .on : .off
         appMenu.addItem(controller)
-        appMenu.addItem(withTitle: "MIDI Setup…", action: #selector(changeMIDI), keyEquivalent: "m").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit MCL", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -48,13 +47,21 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             projectMenu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
         projectItem.submenu = projectMenu
+        let midiItem = NSMenuItem()
+        let midiMenu = NSMenu(title: "MIDI")
+        midiMenu.addItem(withTitle: "Configure Ports…", action: #selector(changeMIDI), keyEquivalent: "m").target = self
+        midiItem.submenu = midiMenu
+        menu.addItem(midiItem)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 650),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "MCL Desktop"
-        window.minSize = NSSize(width: 420, height: 500)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(srgbRed: 36.0/255, green: 39.0/255, blue: 43.0/255, alpha: 1)
+        window.contentView?.wantsLayer = true
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -75,7 +82,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             return
         }
         trace("Workspace prepared")
-        configureMIDI()
+        if hasSavedMIDI() {
+            midiConfirmed = true
+            start()
+        } else {
+            configureMIDI()
+        }
     }
     private func trace(_ message: String) {
         NSLog("MCL: %@", message)
@@ -173,6 +185,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/MCL Desktop/midi-preferences.json")
     }
+    private func hasSavedMIDI() -> Bool {
+        guard let data = try? Data(contentsOf: prefsURL),
+              let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        let ports = saved["ports"] as? [[String: Any]] ?? [saved]
+        guard let primary = ports.first,
+              primary["input"] is Int, primary["output"] is Int else { return false }
+        return true
+    }
     private func endpoints() throws -> [Endpoint] {
         let p = Process()
         let pipe = Pipe()
@@ -201,7 +221,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 bytes.append(byte)
             }
             let name = String(decoding: bytes, as: UTF8.self)
-            return Endpoint(id: id, name: name.isEmpty ? "MIDI endpoint \(id)" : name, output: parts[0] == "OUT")
+            return Endpoint(id: id, name: name.isEmpty ? "Unnamed MIDI endpoint" : name, output: parts[0] == "OUT")
         }
     }
     @objc private func changeMIDI() {
@@ -242,7 +262,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                     label.frame = NSRect(x: 0, y: y+CGFloat(offset)+4, width: 65, height: 20)
                     let popup = NSPopUpButton(frame: NSRect(x: 68, y: y+CGFloat(offset), width: 372, height: 28))
                     popup.addItem(withTitle: port == 0 ? "Choose MIDI " + key : "Not connected")
-                    for ep in list { popup.addItem(withTitle: ep.name + " [\(ep.id)]") }
+                    for ep in list {
+                        // Titles may repeat; selection is indexed against the actual endpoint list.
+                        let item = NSMenuItem(title: ep.name, action: nil, keyEquivalent: "")
+                        item.representedObject = NSNumber(value: ep.id)
+                        popup.menu?.addItem(item)
+                    }
                     if port < previous.count, let uid = previous[port][key] as? Int,
                        let i = list.firstIndex(where: { Int($0.id) == uid }) { popup.selectItem(at: i+1) }
                     view.addSubview(label)
@@ -257,13 +282,17 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             alert.accessoryView = view
             alert.addButton(withTitle: "Start MCL")
             alert.addButton(withTitle: "Refresh Devices")
-            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: hasSavedMIDI() ? "Cancel" : "Quit")
             alert.buttons[0].isEnabled = !inputs.isEmpty && !outputs.isEmpty
             trace("Showing MIDI modal")
             NSApp.activate(ignoringOtherApps: true)
             let result = alert.runModal()
             trace("MIDI modal returned \(result.rawValue)")
-            if result == .alertThirdButtonReturn { NSApp.terminate(nil); return }
+            if result == .alertThirdButtonReturn {
+                if hasSavedMIDI() { midiConfirmed = true; DispatchQueue.main.async { [weak self] in self?.start() } }
+                else { NSApp.terminate(nil) }
+                return
+            }
             if result != .alertFirstButtonReturn { continue }
             guard inputMenus[0].indexOfSelectedItem > 0, outputMenus[0].indexOfSelectedItem > 0 else {
                 let warning = NSAlert(); warning.messageText = "Select both MIDI ports"; warning.runModal(); continue
@@ -311,9 +340,19 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         if web == nil {
             web = WKWebView(frame: window.contentView?.bounds ?? .zero)
             web.navigationDelegate = self
-            window.contentView = web
+            // Keep content below the transparent title bar, not underneath its controls.
+            let container = NSView(frame: window.contentView?.bounds ?? .zero)
+            window.contentView = container
+            web.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(web)
+            NSLayoutConstraint.activate([
+                web.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+                web.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                web.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                web.trailingAnchor.constraint(equalTo: container.trailingAnchor)
+            ])
         }
-        web.loadHTMLString("<body style='background:#181b20;color:#ddd;font:16px system-ui;padding:24px'>Starting MCL…</body>", baseURL: nil)
+        web.loadHTMLString("<body style='background:#24272b;color:#ddd;font:16px system-ui;padding:24px'>Starting MCL…</body>", baseURL: nil)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
@@ -400,7 +439,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             return
         }
         let escaped = message.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        web.loadHTMLString("<h2>MCL could not start</h2><pre>\(escaped)</pre><p>Use MCL → Restart MCL Engine to retry.</p>", baseURL: nil)
+        web.loadHTMLString("<h2>MCL could not start</h2><pre>\(escaped)</pre><p>Use MIDI → Configure Ports to change devices, or MCL → Restart MCL Engine to retry.</p>", baseURL: nil)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard midiConfirmed, let url = webView.url, let origin = origin,
