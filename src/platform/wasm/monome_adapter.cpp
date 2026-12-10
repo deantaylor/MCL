@@ -189,7 +189,7 @@ static void monome_on_sequence_loaded(SeqTrack *track) {
     }
 }
 static bool monome_enabled = false, monome_tonal_mode = false;
-static bool monome_scale_on = true;
+static bool monome_scale_on = false;
 // Key and mode are the two editable fields in the tonal popup.
 static uint8_t monome_tonal_field = 0;
 static uint8_t monome_confirm_row = 255;
@@ -236,7 +236,7 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
     monome_reset_harmony();
     monome_tonal_mode = false;
     monome_tonal_field = 0;
-    monome_scale_on = true;
+    monome_scale_on = false;
     monome_consumed_keys = 0;
     monome_confirm_row = 255; monome_confirm_mask = 0;
     monome_confirm_yes = monome_confirm_no = false;
