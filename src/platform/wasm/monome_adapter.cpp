@@ -189,7 +189,7 @@ static void monome_on_sequence_loaded(SeqTrack *track) {
     }
 }
 static bool monome_enabled = false, monome_tonal_mode = false;
-// Key, mode and octave are independent fields in the tonal popup.
+// Key and mode are the two editable fields in the tonal popup.
 static uint8_t monome_tonal_field = 0;
 static uint8_t monome_confirm_row = 255;
 static uint16_t monome_confirm_mask = 0;
@@ -240,15 +240,21 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
     monome_confirm_yes = monome_confirm_no = false;
     return 1;
 }
+// The existing MD text popup is not a generic menu renderer. Use only
+// ordinary text until MD firmware exposes a dedicated tonal menu command.
 static void monome_tonal_popup() {
-    static const char *const roots[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    // Compact single-line text for the MD popup protocol. Brackets mark focus.
-    char message[32];
-    snprintf(message, sizeof(message), "%s%s%s %s%s%s %s%+d%s",
-        monome_tonal_field == 0 ? "[" : "", roots[monome_root], monome_tonal_field == 0 ? "]" : "",
-        monome_tonal_field == 1 ? "[" : "", monome_scale_names[monome_scale], monome_tonal_field == 1 ? "]" : "",
-        monome_tonal_field == 2 ? "[" : "", monome_octave, monome_tonal_field == 2 ? "]" : "");
+    static const char *const roots[] = {"C","C SHARP","D","D SHARP","E","F","F SHARP","G","G SHARP","A","A SHARP","B"};
+    char message[48];
+    if (monome_tonal_field == 0)
+        snprintf(message, sizeof(message), "KEY %s  MODE %s", roots[monome_root], monome_scale_names[monome_scale]);
+    else
+        snprintf(message, sizeof(message), "MODE %s  KEY %s", monome_scale_names[monome_scale], roots[monome_root]);
     MD.popup_text(message, 1);
+}
+static void monome_close_tonal() {
+    if (!monome_tonal_mode) return;
+    monome_tonal_mode = false;
+    MD.popup_text(uint8_t(255), 2);
 }
 static bool monome_scroll_pitch(int direction);
 static bool monome_snap_pitch(uint8_t, SeqStepTrackRef &, uint8_t, uint8_t &, int16_t &);
@@ -291,22 +297,22 @@ static bool monome_on_key(uint8_t key, bool release) {
     if (release) return false;
     if (monome_consumed_keys & bit) return true;
     if (monome_held) return false; // Native held-step controls take precedence.
-    if (monome_tonal_mode && key == MDX_KEY_NO) {
-        monome_tonal_mode = false;
-        monome_consumed_keys |= bit;
-        MD.popup_text(uint8_t(255), 2);
-        return true;
+    if (!eligible) {
+        monome_close_tonal();
+        return false;
     }
-    if (!eligible) return false;
-    if (!monome_tonal_mode && key == MDX_KEY_SCALE && key_interface.is_key_down(MDX_KEY_YES) &&
+    if (key == MDX_KEY_SCALE && key_interface.is_key_down(MDX_KEY_YES) &&
         !key_interface.is_key_down(MDX_KEY_FUNC) &&
         !key_interface.is_key_down(MDX_KEY_PATSONG) &&
         !note_interface.notes_on && !monome_held) {
         if (monome_consumed_keys & bit) return true;
         monome_consumed_keys |= bit | (uint64_t(1) << MDX_KEY_YES);
-        monome_tonal_mode = true;
-        monome_tonal_field = 0;
-        monome_tonal_popup();
+        if (monome_tonal_mode) monome_close_tonal();
+        else {
+            monome_tonal_mode = true;
+            monome_tonal_field = 0;
+            monome_tonal_popup();
+        }
         return true;
     }
     if (monome_consumed_keys & bit) return true;
@@ -321,7 +327,6 @@ static bool monome_on_key(uint8_t key, bool release) {
             !key_interface.is_key_down(MDX_KEY_GLOBAL) &&
             !note_interface.notes_on && !monome_held &&
             !SeqPage::show_seq_menu && SeqPage::mask_type == MASK_PATTERN &&
-            !SeqPage::microtiming_overlay_active() &&
             monome_scroll_pitch(key == MDX_KEY_UP ? 1 : -1)) {
             monome_consumed_keys |= bit | (uint64_t(1) << MDX_KEY_YES);
             return true;
@@ -333,10 +338,10 @@ static bool monome_on_key(uint8_t key, bool release) {
     if (monome_held || note_interface.notes_on) return false;
     switch (key) {
     case MDX_KEY_UP:
-        monome_tonal_field = (monome_tonal_field + 2) % 3;
+        monome_tonal_field = 0;
         break;
     case MDX_KEY_DOWN:
-        monome_tonal_field = (monome_tonal_field + 1) % 3;
+        monome_tonal_field = 1;
         break;
     case MDX_KEY_LEFT:
     case MDX_KEY_RIGHT: {
@@ -344,20 +349,16 @@ static bool monome_on_key(uint8_t key, bool release) {
         if (monome_tonal_field == 0) {
             monome_root_offset += delta;
             monome_root = (monome_root + 12 + delta) % 12;
-        } else if (monome_tonal_field == 1) {
-            monome_scale = (monome_scale + 24 + delta) % 24;
         } else {
-            if (monome_octave + delta < -8 || monome_octave + delta > 8) break;
-            monome_octave += delta;
+            monome_scale = (monome_scale + 24 + delta) % 24;
         }
         monome_quantize_pending = true;
         break;
     }
     case MDX_KEY_SCALE:
-        monome_tonal_field = 1;
-        monome_scale = (monome_scale + 1) % 24;
-        monome_quantize_pending = true;
-        break;
+        // SCALE alone never changes harmony or invokes native fill here.
+        monome_consumed_keys |= bit;
+        return true;
     default: return false;
     }
     monome_tonal_popup();
@@ -814,9 +815,13 @@ static bool monome_on_cc(uint8_t channel, uint8_t cc, uint8_t value) {
 }
 
 // Follow MCL's actual MD step-record state, not the physical REC key edge.
+static void monome_close_tonal();
 extern "C" uint32_t mcl_monome_step_record(void) {
     const bool active = monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE && !SeqPage::recording;
-    if (!active) monome_follow_focus = 255;
+    if (!active) {
+        monome_follow_focus = 255;
+        monome_close_tonal();
+    }
     return active;
 }
 
