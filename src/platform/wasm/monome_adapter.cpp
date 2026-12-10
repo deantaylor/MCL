@@ -182,6 +182,8 @@ static void monome_on_sequence_loaded(SeqTrack *track) {
     }
 }
 static bool monome_enabled = false, monome_tonal_mode = false;
+// Key, mode and octave are independent fields in the tonal popup.
+static uint8_t monome_tonal_field = 0;
 static uint8_t monome_confirm_row = 255;
 static uint16_t monome_confirm_mask = 0;
 static bool monome_confirm_yes = false, monome_confirm_no = false;
@@ -225,14 +227,20 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
     monome_quantize_pending = false;
     monome_reset_harmony();
     monome_tonal_mode = false;
+    monome_tonal_field = 0;
     monome_consumed_keys = 0;
     monome_confirm_row = 255; monome_confirm_mask = 0;
     monome_confirm_yes = monome_confirm_no = false;
     return 1;
 }
-static void monome_tonal_popup(const char *label, const char *value) {
+static void monome_tonal_popup() {
+    static const char *const roots[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    // Compact single-line text for the MD popup protocol. Brackets mark focus.
     char message[32];
-    snprintf(message, sizeof(message), "%s: %s", label, value);
+    snprintf(message, sizeof(message), "%s%s%s %s%s%s %s%+d%s",
+        monome_tonal_field == 0 ? "[" : "", roots[monome_root], monome_tonal_field == 0 ? "]" : "",
+        monome_tonal_field == 1 ? "[" : "", monome_scale_names[monome_scale], monome_tonal_field == 1 ? "]" : "",
+        monome_tonal_field == 2 ? "[" : "", monome_octave, monome_tonal_field == 2 ? "]" : "");
     MD.popup_text(message, 1);
 }
 static bool monome_scroll_pitch(int direction);
@@ -284,7 +292,8 @@ static bool monome_on_key(uint8_t key, bool release) {
         if (monome_consumed_keys & bit) return true;
         monome_consumed_keys |= bit | (uint64_t(1) << MDX_KEY_YES);
         monome_tonal_mode = true;
-        monome_tonal_popup("SCALE", monome_scale_names[monome_scale]);
+        monome_tonal_field = 0;
+        monome_tonal_popup();
         return true;
     }
     if (monome_consumed_keys & bit) return true;
@@ -309,16 +318,36 @@ static bool monome_on_key(uint8_t key, bool release) {
     if (key_interface.is_key_down(MDX_KEY_FUNC) || key_interface.is_key_down(MDX_KEY_PATSONG))
         return false;
     if (monome_held || note_interface.notes_on) return false;
-    static const char *const roots[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    char value[8];
     switch (key) {
-    case MDX_KEY_LEFT: --monome_root_offset; monome_root = (monome_root + 11) % 12; monome_quantize_pending = true; monome_tonal_popup("KEY", roots[monome_root]); break;
-    case MDX_KEY_RIGHT: ++monome_root_offset; monome_root = (monome_root + 1) % 12; monome_quantize_pending = true; monome_tonal_popup("KEY", roots[monome_root]); break;
-    case MDX_KEY_UP: if (monome_octave < 8) { ++monome_octave; monome_quantize_pending = true; } snprintf(value,sizeof(value),"%+d",monome_octave); monome_tonal_popup("OCT",value); break;
-    case MDX_KEY_DOWN: if (monome_octave > -8) { --monome_octave; monome_quantize_pending = true; } snprintf(value,sizeof(value),"%+d",monome_octave); monome_tonal_popup("OCT",value); break;
-    case MDX_KEY_SCALE: monome_scale = (monome_scale + 1) % 24; monome_quantize_pending = true; monome_tonal_popup("SCALE",monome_scale_names[monome_scale]); break;
+    case MDX_KEY_UP:
+        monome_tonal_field = (monome_tonal_field + 2) % 3;
+        break;
+    case MDX_KEY_DOWN:
+        monome_tonal_field = (monome_tonal_field + 1) % 3;
+        break;
+    case MDX_KEY_LEFT:
+    case MDX_KEY_RIGHT: {
+        const int delta = key == MDX_KEY_RIGHT ? 1 : -1;
+        if (monome_tonal_field == 0) {
+            monome_root_offset += delta;
+            monome_root = (monome_root + 12 + delta) % 12;
+        } else if (monome_tonal_field == 1) {
+            monome_scale = (monome_scale + 24 + delta) % 24;
+        } else {
+            if (monome_octave + delta < -8 || monome_octave + delta > 8) break;
+            monome_octave += delta;
+        }
+        monome_quantize_pending = true;
+        break;
+    }
+    case MDX_KEY_SCALE:
+        monome_tonal_field = 1;
+        monome_scale = (monome_scale + 1) % 24;
+        monome_quantize_pending = true;
+        break;
     default: return false;
     }
+    monome_tonal_popup();
     monome_consumed_keys |= bit;
     return true;
 }
@@ -517,7 +546,7 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
     monome_applied_root = monome_root_offset;
     monome_applied_scale = monome_scale;
     monome_applied_octave = monome_octave;
-    if (missed) {
+    if (missed && !monome_tonal_mode) {
         char msg[32];
         snprintf(msg, sizeof(msg), "TONAL: %u SKIPPED", unsigned(missed));
         MD.popup_text(msg, monome_tonal_mode ? 1 : 0);
