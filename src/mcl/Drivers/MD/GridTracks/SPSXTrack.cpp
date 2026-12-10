@@ -238,8 +238,8 @@ void SPSXTrack::load_seq_data(SeqTrack *seq_track) {
     return;
   }
 #if defined(__wasm__)
-  extern void mcl_monome_sequence_loaded(SeqTrack *track);
-  mcl_monome_sequence_loaded(seq_track);
+  extern void mcl_host_controller_sequence_loaded(SeqTrack *track);
+  mcl_host_controller_sequence_loaded(seq_track);
 #endif
 
   if (mcl_seq.using_spsx_tracks) {

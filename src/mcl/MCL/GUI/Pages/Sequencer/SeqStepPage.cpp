@@ -37,8 +37,8 @@ static uint8_t cond_order_step(uint8_t c, bool forward) {
 }
 
 #if defined(__wasm__)
-extern uint8_t mcl_monome_held_step();
-extern void mcl_monome_step_edited();
+extern uint8_t mcl_host_controller_held_step();
+extern void mcl_host_controller_step_edited();
 #endif
 
 namespace {
@@ -50,32 +50,32 @@ uint8_t page_step_offset() {
   return SeqPage::page_select * kStepPageVisibleSteps;
 }
 
-uint8_t monome_selected_step() {
+uint8_t external_selected_step() {
 #if defined(__wasm__)
-  return mcl_monome_held_step();
+  return mcl_host_controller_held_step();
 #else
   return 255;
 #endif
 }
 
 bool editor_note_on(uint8_t note) {
-  const uint8_t held = monome_selected_step();
+  const uint8_t held = external_selected_step();
   if (held != 255) return held == note + page_step_offset();
   return note_interface.is_note_on(note);
 }
 
 uint8_t editor_first_note() {
-  const uint8_t held = monome_selected_step();
+  const uint8_t held = external_selected_step();
   return held != 255 ? held % kStepPageVisibleSteps : note_interface.get_first_trig_note();
 }
 
 bool editor_has_note() {
-  return monome_selected_step() != 255 || note_interface.notes_count_on() > 0;
+  return external_selected_step() != 255 || note_interface.notes_count_on() > 0;
 }
 
 void editor_step_edited() {
 #if defined(__wasm__)
-  mcl_monome_step_edited();
+  mcl_host_controller_step_edited();
 #endif
 }
 
@@ -550,7 +550,7 @@ void SeqStepPage::loop() {
     update_params_queue = false;
   }
 
-  if (monome_selected_step() == 255 && note_interface.trig_notes_all_released() && !grid_page.bank_popup) {
+  if (external_selected_step() == 255 && note_interface.trig_notes_all_released() && !grid_page.bank_popup) {
     config_encoders();
     init_encoders_used_clock();
     active_track.end_param_editor();
@@ -564,7 +564,7 @@ void SeqStepPage::loop() {
 }
 
 #if defined(__wasm__)
-void SeqStepPage::monome_begin_hold(uint8_t step) {
+void SeqStepPage::external_begin_hold(uint8_t step) {
   // Select the native bar so clipboard operations and trig LEDs agree.
   if (page_select != step / kStepPageVisibleSteps) {
     page_select = step / kStepPageVisibleSteps;
@@ -584,16 +584,16 @@ void SeqStepPage::monome_begin_hold(uint8_t step) {
   if (tr.uses_note_pitch()) {
     auto pitch = tr.get_track_lock_implicit(step, tr.pitch_lock_param_id());
     if (pitch > 127) pitch = tr.default_pitch_lock();
-    monome_sync_pitch(pitch);
+    external_sync_pitch(pitch);
   }
   resetEncoderFocus();
 }
-void SeqStepPage::monome_sync_pitch(uint8_t pitch) {
+void SeqStepPage::external_sync_pitch(uint8_t pitch) {
   const auto note = active_step_track().note_from_pitch_lock(pitch);
   seq_param4.cur = note == 255 ? 0 : note;
   seq_param4.old = seq_param4.cur;
 }
-void SeqStepPage::monome_end_hold() {
+void SeqStepPage::external_end_hold() {
   disable_microtiming_overlay();
   show_pitch = false;
   reset_on_release = false;
@@ -783,7 +783,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
     uint8_t first_note = editor_first_note();
     uint8_t page_offset = page_step_offset();
     uint8_t step = (first_note == 255) ? 255 : first_note + page_offset;
-    if (monome_selected_step() != 255) step_select = first_note;
+    if (external_selected_step() != 255) step_select = first_note;
 
     switch (key) {
     // ENCODER BUTTONS
@@ -1064,7 +1064,7 @@ void SeqStepMidiEvents::onControlChangeCallback_Midi(uint8_t *msg) {
     return;
   }
 
-  if (monome_selected_step() != 255) return; // handled by Monome CC capture
+  if (external_selected_step() != 255) return; // handled by external controller CC capture
   SeqStepTrackRef active_track = active_step_track();
   uint8_t store_lock = 255;
   for (uint8_t i = 0; i < kStepPageVisibleSteps; i++) {

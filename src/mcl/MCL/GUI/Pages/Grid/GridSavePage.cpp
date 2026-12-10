@@ -9,9 +9,6 @@
 #include "../../../../Drivers/MD/MD.h"
 #include "MDTrack.h"
 #include "MCLStrings.h"
-#if defined(__wasm__)
-#include "Grid/GridTask.h"
-#endif
 
 #define S_PAGE 3
 
@@ -129,60 +126,7 @@ void GridSavePage::group_select() {
   show_group_select_ui(mclstr_save_groups);
 }
 
-#if defined(__wasm__)
-void GridSavePage::cleanup() {
-  monome_confirm_row = 255;
-  monome_confirm_mask = 0;
-  GridIOPage::cleanup();
-}
-bool GridSavePage::monome_save_slot(uint8_t row, uint16_t mask, bool confirmed) {
-#if MCL_FEATURE_GRID_SAVE_QUEUE
-  if (mcl.currentPage() != GRID_SAVE_PAGE || !proj.project_loaded ||
-      !MD.connected || device_manager.primary_device() != &MD ||
-      row >= GRID_LENGTH || !mask) return false;
-  GridRowHeader header;
-  if (!proj.read_grid_row_header(&header, row, 0)) return false;
-  bool occupied = false;
-  for (uint8_t i = 0; i < 16; ++i)
-    if ((mask & (1u << i)) && header.track_type[i] != EMPTY_TRACK_TYPE)
-      occupied = true;
-  if (occupied && !confirmed) {
-    monome_confirm_row = row;
-    monome_confirm_mask = mask;
-    char prompt[] = "OVERWRITE? YES";
-    MD.popup_text(prompt, true);
-    return true;
-  }
-  uint8_t selected[NUM_SLOTS] = {};
-  for (uint8_t i = 0; i < 16; ++i) selected[i] = (mask >> i) & 1;
-  if (!grid_task.save_queue.put(row, selected, SAVE_SEQ)) return false;
-  grid_page.jump_to_row(row);
-  mcl.setPage(GRID_PAGE);
-  return true;
-#else
-  return false;
-#endif
-}
-#endif
-
 bool GridSavePage::handleEvent(gui_event_t *event) {
-#if defined(__wasm__)
-  if (monome_confirm_row != 255 && EVENT_CMD(event)) {
-    if (event->source == MDX_KEY_YES) {
-      if (event->mask == EVENT_BUTTON_PRESSED) {
-        key_interface.ignoreNextEvent(MDX_KEY_YES);
-        monome_save_slot(monome_confirm_row, monome_confirm_mask, true);
-      }
-      return true;
-    }
-    if (event->source == MDX_KEY_NO && event->mask == EVENT_BUTTON_PRESSED) {
-      monome_confirm_row = 255;
-      monome_confirm_mask = 0;
-      mcl.setPage(GRID_PAGE);
-      return true;
-    }
-  }
-#endif
   if (GridIOPage::handleEvent(event)) {
     return true;
   }
