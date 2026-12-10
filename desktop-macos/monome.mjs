@@ -17,7 +17,7 @@ export function renderGrid(state, pulse=true, activeLevel=12) {
     const stored=!!(state.rows[y]&(1<<x)), active=(t&255)===row;
     const pending=((t>>>8)&255)===row||((t>>>16)&255)===row||!!(state.queued[y]&(1<<x));
     const cursor=state.cursorRow===row&&state.cursorCol===x;
-    out[y*16+x]=cursor?15:pending?(pulse?11:2):active?(state.clock===255?8:activeLevel):stored?4:0;
+    out[y*16+x]=cursor?15:!stored?0:pending?(pulse?11:2):active?(state.clock===255?8:activeLevel):4;
   }
   if(Number.isInteger(state.clock)&&state.clock>=0&&state.clock<64){
     const bar=Math.floor(state.clock/16),step=state.clock%16;

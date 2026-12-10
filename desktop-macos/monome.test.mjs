@@ -36,3 +36,8 @@ test('cursor is solid on empty or playing cells and playback pulses independentl
  const s={offset:12,cursorRow:12,cursorCol:2,rows:[3,0,0,0,0,0],tracks:Array(16).fill(0xffffffff),queued:Array(6).fill(0),clock:6};s.tracks[0]=0xffff0c;
  assert.deepEqual(renderGrid(s,true,5).slice(0,3),[5,4,15]);assert.deepEqual(renderGrid(s,false,14).slice(0,3),[14,4,15]);s.cursorCol=0;assert.equal(renderGrid(s,true,5)[0],15);
 });
+
+test('sound-only slots remain dark even when marked loaded or queued',()=>{
+ const s={offset:12,rows:Array(6).fill(0),tracks:Array(16).fill(0xffffffff),queued:[2,0,0,0,0,0],clock:6};s.tracks[0]=0xffff0c;
+ assert.deepEqual(renderGrid(s).slice(0,2),[0,0]);s.cursorRow=12;s.cursorCol=0;assert.equal(renderGrid(s)[0],15);
+});

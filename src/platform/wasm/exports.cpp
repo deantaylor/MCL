@@ -38,6 +38,8 @@
 #include "Sequencer/SeqStepTrackRef.h"
 #include "Sequencer/SeqDefines.h"
 #include "Drivers/MD/GridTracks/MDTrack.h"
+#include "Drivers/MD/GridTracks/SPSXTrack.h"
+#include "EmptyTrack.h"
 #include "GUI/MCLMenus.h"
 #include "ResourceManager.h"
 #include "MD.h"
@@ -868,8 +870,27 @@ static uint16_t monome_row_mask(uint8_t row) {
     if (!proj.read_grid_row_header(&h, row, 0) || !h.active) return 0;
     uint16_t mask = 0;
     for (uint8_t c = 0; c < 16; ++c) {
-        if (h.track_type[c] == MD_TRACK_TYPE || h.track_type[c] == MDSPSX_TRACK_TYPE)
-            mask |= uint16_t(1u << c);
+        if (h.track_type[c] != MD_TRACK_TYPE && h.track_type[c] != MDSPSX_TRACK_TYPE)
+            continue;
+        EmptyTrack scratch;
+        auto *track = scratch.load_from_grid(c, row);
+        if (!track) continue;
+        bool events = false;
+        if (auto *md = track->as<MDTrack>()) {
+            for (uint8_t i = 0; i < 64; ++i)
+                if (md->seq_data.steps[i].trig || md->seq_data.steps[i].locks) { events = true; break; }
+        } else if (auto *sps = track->as<SPSXTrack>()) {
+            if (sps->has_spsx_seq()) {
+                const auto &data = sps->seq_storage.seq_data.spsx;
+                events = data.trig_mask != 0;
+                if (!events) for (uint8_t i = 0; i < 64; ++i)
+                    if (data.steps[i].locks) { events = true; break; }
+            } else {
+                for (uint8_t i = 0; i < 64; ++i)
+                    if (sps->seq_storage.seq_data.legacy.steps[i].trig || sps->seq_storage.seq_data.legacy.steps[i].locks) { events = true; break; }
+            }
+        }
+        if (events) mask |= uint16_t(1u << c);
     }
     return mask;
 }
