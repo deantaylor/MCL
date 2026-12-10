@@ -244,11 +244,11 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
 // ordinary text until MD firmware exposes a dedicated tonal menu command.
 static void monome_tonal_popup() {
     static const char *const roots[] = {"C","C SHARP","D","D SHARP","E","F","F SHARP","G","G SHARP","A","A SHARP","B"};
-    char message[48];
+    char message[24];
     if (monome_tonal_field == 0)
-        snprintf(message, sizeof(message), "KEY %s  MODE %s", roots[monome_root], monome_scale_names[monome_scale]);
+        snprintf(message, sizeof(message), "KEY %s", roots[monome_root]);
     else
-        snprintf(message, sizeof(message), "MODE %s  KEY %s", monome_scale_names[monome_scale], roots[monome_root]);
+        snprintf(message, sizeof(message), "MODE %s", monome_scale_names[monome_scale]);
     MD.popup_text(message, 1);
 }
 static void monome_close_tonal() {
@@ -356,9 +356,9 @@ static bool monome_on_key(uint8_t key, bool release) {
         break;
     }
     case MDX_KEY_SCALE:
-        // SCALE alone never changes harmony or invokes native fill here.
-        monome_consumed_keys |= bit;
-        return true;
+        // Switch fields without changing the harmony or invoking native fill.
+        monome_tonal_field ^= 1;
+        break;
     default: return false;
     }
     monome_tonal_popup();
@@ -643,7 +643,7 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
         monome_release();
         return 1;
     }
-    if (monome_held || note_interface.notes_on || SeqPage::show_seq_menu ||
+    if (monome_tonal_mode || monome_held || note_interface.notes_on || SeqPage::show_seq_menu ||
         SeqPage::mask_type != MASK_PATTERN || mcl.currentPage() != SEQ_STEP_PAGE ||
         SeqPage::recording || !SeqPage::active_device_is_md() ||
         seq_primary_track_index() != track) return 0;
