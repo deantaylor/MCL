@@ -955,7 +955,7 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
 static void monome_tonal_popup(const char *label, const char *value) {
     char message[32];
     snprintf(message, sizeof(message), "%s: %s", label, value);
-    MD.popup_text(message, 0);
+    MD.popup_text(message, 1);
 }
 // Invoked at the physical MD key boundary, before SCALE/fill processing.
 bool mcl_monome_tonal_key(uint8_t key, bool release) {
@@ -967,32 +967,30 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
     }
     const bool eligible = monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE &&
         !SeqPage::recording && SeqPage::active_device_is_md();
-    if (!eligible) { monome_tonal_mode = false; return false; }
+    if (!eligible && !monome_tonal_mode) return false;
     if (release) return false;
+    if (monome_consumed_keys & bit) return true;
+    if (monome_tonal_mode && key == MDX_KEY_NO) {
+        monome_tonal_mode = false;
+        monome_consumed_keys |= bit;
+        MD.popup_text(uint8_t(255), 2);
+        return true;
+    }
+    if (!eligible) return false;
     if (!monome_tonal_mode && key == MDX_KEY_SCALE && key_interface.is_key_down(MDX_KEY_YES) &&
         !key_interface.is_key_down(MDX_KEY_FUNC) &&
         !key_interface.is_key_down(MDX_KEY_PATSONG) &&
         !note_interface.notes_on && !monome_held) {
         if (monome_consumed_keys & bit) return true;
         monome_consumed_keys |= bit | (uint64_t(1) << MDX_KEY_YES);
-            monome_tonal_mode = !monome_tonal_mode;
-        if (monome_tonal_mode) {
-            char value[8];
-            snprintf(value, sizeof(value), "%u", unsigned(monome_octave));
-            monome_tonal_popup("TONAL OCT", value);
-        } else {
-            char msg[] = "TONAL EXIT";
-            MD.popup_text(msg, 0);
-        }
+        monome_tonal_mode = true;
+        monome_tonal_popup("SCALE", monome_scale_names[monome_scale]);
         return true;
     }
     if (monome_consumed_keys & bit) return true;
     if (!monome_tonal_mode) return false;
-    if (key == MDX_KEY_REC || key == MDX_KEY_BANKGROUP || key == MDX_KEY_REALTIME ||
-        key_interface.is_key_down(MDX_KEY_FUNC) || key_interface.is_key_down(MDX_KEY_PATSONG)) {
-        monome_tonal_mode = false;
+    if (key_interface.is_key_down(MDX_KEY_FUNC) || key_interface.is_key_down(MDX_KEY_PATSONG))
         return false;
-    }
     if (monome_held || note_interface.notes_on) return false;
     static const char *const roots[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     char value[8];
@@ -1002,7 +1000,6 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
     case MDX_KEY_UP: if (monome_octave < 8) ++monome_octave; snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
     case MDX_KEY_DOWN: if (monome_octave > 0) --monome_octave; snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
     case MDX_KEY_SCALE: monome_scale = (monome_scale + 1) % 24; monome_quantize_pending = true; monome_tonal_popup("SCALE",monome_scale_names[monome_scale]); break;
-    case MDX_KEY_NO: { monome_tonal_mode = false; char msg[] = "TONAL EXIT"; MD.popup_text(msg, 0); break; }
     default: return false;
     }
     monome_consumed_keys |= bit;
@@ -1089,7 +1086,7 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
     if (missed) {
         char msg[32];
         snprintf(msg, sizeof(msg), "SCALE: %u SKIPPED", unsigned(missed));
-        MD.popup_text(msg, 0);
+        MD.popup_text(msg, monome_tonal_mode ? 1 : 0);
     }
     return changed;
 }
@@ -1219,7 +1216,6 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
 // Follow MCL's actual MD step-record state, not the physical REC key edge.
 extern "C" uint32_t mcl_monome_step_record(void) {
     const bool active = monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE && !SeqPage::recording;
-    if (!active) { monome_tonal_mode = false; }
     return active;
 }
 
