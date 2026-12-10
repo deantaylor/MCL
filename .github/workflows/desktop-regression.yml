@@ -1,8 +1,9 @@
 name: Desktop regression
 on:
   push:
-    branches: [master, feature/monome-mvp]
+    branches: [master]
   pull_request:
+    branches: [master]
   workflow_dispatch:
 permissions:
   contents: read
