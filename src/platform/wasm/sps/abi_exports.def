@@ -55,3 +55,5 @@ MCL_WASM_EXPORT("desktop_shutdown_devices", "mcl_desktop_shutdown_devices", opti
 
 MCL_WASM_EXPORT("monome_grid_state", "mcl_monome_grid_state", optional, "uint32_t mcl_monome_grid_state(void);")
 MCL_WASM_EXPORT("monome_grid_press", "mcl_monome_grid_press", optional, "uint32_t mcl_monome_grid_press(int32_t row, uint32_t mask, int32_t mode);")
+
+MCL_WASM_EXPORT("monome_draft_tick", "mcl_monome_draft_tick", optional, "uint32_t mcl_monome_draft_tick(void);")
