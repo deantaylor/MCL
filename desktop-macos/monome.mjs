@@ -24,11 +24,11 @@ export function renderGrid(state, pulse=true) {
 export function renderSequence(state) {
   const out=Array(128).fill(0);
   if(state.focus===255)return out;
-  for(let y=0;y<(state.tonal?7:4);y++)for(let x=0;x<16;x++){
+  for(let y=0;y<(state.tonal?8:4);y++)for(let x=0;x<16;x++){
     const step=state.tonal?state.page*16+x:y*16+x;
     if(step>=state.length)continue;
     const v=state.steps[step]>>>0;
-    const note=state.tonal?state.notes[6-y]:-1;
+    const note=state.tonal?state.notes[7-y]:-1;
     if(state.tonal&&note===255)continue;
     const active=(v&1)!==0&&(!state.tonal||((v>>>8)&255)===note);
     out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:x%4===0?2:1;

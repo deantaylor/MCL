@@ -11,8 +11,8 @@ test('grid LED state and reserved bottom row',()=>{
 
 test('adaptive sequence renderer',()=>{
  const steps=Array(64).fill(0);steps[2]=1|(4<<8);
- let state={focus:0,tonal:true,length:16,playhead:255,page:0,notes:[0,2,4,5,7,9,11],steps};
- assert.equal(renderSequence(state)[4*16+2],15);
+ let state={focus:0,tonal:true,length:16,playhead:255,page:0,notes:[0,2,4,5,7,9,11,12],steps};
+ assert.equal(renderSequence(state)[5*16+2],15);
  assert.equal(renderSequence(state)[2],1);
  state={...state,tonal:false,length:64};assert.equal(renderSequence(state)[2],15);
  assert.deepEqual(renderSequence(state).slice(64),Array(64).fill(0));

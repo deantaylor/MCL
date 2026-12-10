@@ -920,7 +920,7 @@ static uint32_t monome_pressed_at[64] = {};
 static uint8_t monome_focus = 255;
 static uint32_t monome_model = 0;
 static bool monome_editor = false;
-static uint8_t monome_root = 0, monome_scale = 0, monome_octave = 0;
+static uint8_t monome_root = 0, monome_scale = 1, monome_octave = 0;
 static void monome_dirty(uint8_t track) {
 #if MCL_FEATURE_HOST_ARRANGER
     mcl_arrangement.markRuntimePrivateSourceEdited(track);
@@ -970,16 +970,35 @@ extern "C" uint32_t mcl_monome_seq_step(int32_t step) {
     return uint32_t(tr.get_step(step, MASK_PATTERN)) |
            (uint32_t((monome_held >> step) & 1u) << 1) | (note << 8);
 }
+// The pitch backend takes machine-relative notes, not absolute MIDI notes.
+// Choose the nearest octave with a complete playable scale when possible.
 extern "C" uint32_t mcl_monome_seq_note(int32_t degree) {
-    if (!monome_seq_ready() || degree < 0 || degree >= 7) return 255;
+    if (!monome_seq_ready() || degree < 0 || degree >= 8) return 255;
     auto tr = seq_step_track_for(MD.currentTrack);
     if (!tr.uses_note_pitch()) return 255;
     const scale_t *scale = scales[monome_scale];
     if (!scale || !scale->size) return 255;
-    uint16_t note = monome_root + 12 * monome_octave +
-        12 * (degree / scale->size) + scale->pitches[degree % scale->size];
-    if (note > 127 || tr.pitch_lock_from_note(note) == 255) return 255;
-    return note;
+    // Seven-note scales include the upper tonic. Smaller scales leave
+    // unused rows above the upper tonic; larger scales use a window.
+    const int count = scale->size < 8 ? scale->size + 1 : 8;
+    if (degree >= count) return 255;
+    int best_oct = -1, best_count = -1, best_distance = 100;
+    for (int oct = 0; oct <= 10; ++oct) {
+        int valid = 0;
+        for (int d = 0; d < count; ++d) {
+            int n = monome_root + 12 * oct + 12 * (d / scale->size) +
+                    scale->pitches[d % scale->size];
+            if (n <= 127 && tr.pitch_lock_from_note(n) != 255) ++valid;
+        }
+        int distance = oct - monome_octave;
+        if (distance < 0) distance = -distance;
+        if (valid > best_count || (valid == best_count && distance < best_distance)) {
+            best_oct = oct; best_count = valid; best_distance = distance;
+        }
+    }
+    int note = monome_root + 12 * best_oct + 12 * (degree / scale->size) +
+               scale->pitches[degree % scale->size];
+    return note <= 127 && tr.pitch_lock_from_note(note) != 255 ? note : 255;
 }
 // Host-only development entry, not a Monome control assignment.
 extern "C" uint32_t mcl_monome_tonal(int32_t root, int32_t scale, int32_t octave) {

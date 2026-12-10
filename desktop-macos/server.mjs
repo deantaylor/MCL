@@ -149,7 +149,7 @@ let monomeState=null;const heldGridKeys=new Map();const releaseMonome=()=>{heldG
 const monome=process.env.MCL_MONOME==='1'?new Monome({deviceId:process.env.MCL_MONOME_ID,onDisconnect:releaseMonome,onKey:(x,y,s)=>{
   const key=y*16+x;
   if(s===0){const held=heldGridKeys.get(key);if(held){heldGridKeys.delete(key);worker.postMessage({...held,down:0})}return}
-  if(monomeState?.view==='seq'){const {focus,tonal,page,length,notes}=monomeState;if(focus===255||y>=(tonal?7:4)||heldGridKeys.has(key))return;const step=tonal?page*16+x:y*16+x,note=tonal?notes[6-y]:-1;if(step>=length||note===255)return;const event={type:'monomeAction',op:'step',track:focus,step,note,down:1};heldGridKeys.set(key,event);worker.postMessage(event);return}
+  if(monomeState?.view==='seq'){const {focus,tonal,page,length,notes}=monomeState;if(focus===255||y>=(tonal?8:4)||heldGridKeys.has(key))return;const step=tonal?page*16+x:y*16+x,note=tonal?notes[7-y]:-1;if(step>=length||note===255)return;const event={type:'monomeAction',op:'step',track:focus,step,note,down:1};heldGridKeys.set(key,event);worker.postMessage(event);return}
 
   if(s!==1||y>=6||!monomeState||(monomeState.rows[y]&(1<<x))===0)return;
   worker.postMessage({type:'monomeAction',op:'load',row:monomeState.offset+y,mask:1<<x});
