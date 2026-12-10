@@ -189,6 +189,7 @@ static void monome_on_sequence_loaded(SeqTrack *track) {
     }
 }
 static bool monome_enabled = false, monome_tonal_mode = false;
+static bool monome_scale_on = true;
 // Key and mode are the two editable fields in the tonal popup.
 static uint8_t monome_tonal_field = 0;
 static uint8_t monome_confirm_row = 255;
@@ -235,6 +236,7 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
     monome_reset_harmony();
     monome_tonal_mode = false;
     monome_tonal_field = 0;
+    monome_scale_on = true;
     monome_consumed_keys = 0;
     monome_confirm_row = 255; monome_confirm_mask = 0;
     monome_confirm_yes = monome_confirm_no = false;
@@ -245,7 +247,9 @@ extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
 static void monome_tonal_popup() {
     static const char *const roots[] = {"C","C SHARP","D","D SHARP","E","F","F SHARP","G","G SHARP","A","A SHARP","B"};
     char message[24];
-    if (monome_tonal_field == 0)
+    if (!monome_scale_on)
+        snprintf(message, sizeof(message), "SCALE OFF");
+    else if (monome_tonal_field == 0)
         snprintf(message, sizeof(message), "KEY %s", roots[monome_root]);
     else
         snprintf(message, sizeof(message), "MODE %s", monome_scale_names[monome_scale]);
@@ -294,6 +298,13 @@ static bool monome_on_key(uint8_t key, bool release) {
     const bool eligible = monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE &&
         !SeqPage::recording && SeqPage::active_device_is_md();
     if (!eligible && !monome_tonal_mode) return false;
+    // Reserve unheld YES before native row-load processing sees its press.
+    if (eligible && key == MDX_KEY_YES && !release && !monome_held &&
+        !note_interface.notes_on && !SeqPage::show_seq_menu &&
+        !key_interface.is_key_down(MDX_KEY_FUNC)) {
+        monome_consumed_keys |= bit;
+        return true;
+    }
     if (release) return false;
     if (monome_consumed_keys & bit) return true;
     if (monome_held) return false; // Native held-step controls take precedence.
@@ -307,8 +318,7 @@ static bool monome_on_key(uint8_t key, bool release) {
         !note_interface.notes_on && !monome_held) {
         if (monome_consumed_keys & bit) return true;
         monome_consumed_keys |= bit | (uint64_t(1) << MDX_KEY_YES);
-        if (monome_tonal_mode) monome_close_tonal();
-        else {
+        if (!monome_tonal_mode) {
             monome_tonal_mode = true;
             monome_tonal_field = 0;
             monome_tonal_popup();
@@ -337,26 +347,33 @@ static bool monome_on_key(uint8_t key, bool release) {
         return false;
     if (monome_held || note_interface.notes_on) return false;
     switch (key) {
-    case MDX_KEY_UP:
-        monome_tonal_field = 0;
-        break;
-    case MDX_KEY_DOWN:
-        monome_tonal_field = 1;
-        break;
+    case MDX_KEY_NO:
+        monome_close_tonal();
+        monome_consumed_keys |= bit;
+        return true;
     case MDX_KEY_LEFT:
-    case MDX_KEY_RIGHT: {
-        const int delta = key == MDX_KEY_RIGHT ? 1 : -1;
+        monome_scale_on = false;
+        monome_quantize_pending = false;
+        break;
+    case MDX_KEY_RIGHT:
+        if (!monome_scale_on) {
+            monome_scale_on = true;
+            monome_quantize_pending = true;
+        }
+        break;
+    case MDX_KEY_UP:
+    case MDX_KEY_DOWN: {
+        const int delta = key == MDX_KEY_UP ? 1 : -1;
         if (monome_tonal_field == 0) {
             monome_root_offset += delta;
             monome_root = (monome_root + 12 + delta) % 12;
         } else {
             monome_scale = (monome_scale + 24 + delta) % 24;
         }
-        monome_quantize_pending = true;
+        monome_quantize_pending = monome_scale_on;
         break;
     }
     case MDX_KEY_SCALE:
-        // Switch fields without changing the harmony or invoking native fill.
         monome_tonal_field ^= 1;
         break;
     default: return false;
@@ -530,7 +547,7 @@ static MonomeDegree &monome_observe(uint8_t track, uint8_t step, SeqStepTrackRef
 // source; stable degree identity survives multiple harmony changes.
 extern "C" uint32_t mcl_monome_quantize_pending(void) {
     monome_service_save();
-    if (!monome_quantize_pending) return 0;
+    if (!monome_quantize_pending || !monome_scale_on) return 0;
     monome_quantize_pending = false;
     if (!monome_ready() || !seq_step_tracks_available()) {
         monome_root_offset = monome_applied_root;
@@ -751,7 +768,7 @@ static void monome_follow_native_edits() {
             const bool edited = !(h.follow_trigs & bit) || raw != h.follow_locks[step];
             // Monome entry already uses the scale. Do not follow its own
             // held steps or rewrite previously observed degree identities.
-            if (!baseline && edited && !monome_held) {
+            if (!baseline && edited && !monome_held && monome_scale_on) {
                 uint8_t pitch = 255;
                 int16_t degree = 0;
                 const uint8_t source = raw <= 127 ? raw : tr.default_pitch_lock();
@@ -782,7 +799,7 @@ static bool monome_on_cc(uint8_t channel, uint8_t cc, uint8_t value) {
         track != monome_focus) return false;
     auto tr = seq_step_track_for(track);
     if (param >= tr.lock_param_count()) return false;
-    const bool snap = tr.uses_note_pitch() && param == tr.pitch_lock_param_id();
+    const bool snap = monome_scale_on && tr.uses_note_pitch() && param == tr.pitch_lock_param_id();
     uint8_t pitch = value;
     int16_t degree = 0;
     // Match native step editing: a knob movement must not be interpreted
