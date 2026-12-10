@@ -1,3 +1,6 @@
+#if defined(__wasm__)
+#include "host_controller_hooks.h"
+#endif
 #include "SPSXTrack.h"
 #include "MD.h"
 #include "Grid/MCLActions.h"
@@ -237,6 +240,9 @@ void SPSXTrack::load_seq_data(SeqTrack *seq_track) {
   if (seq_track == nullptr) {
     return;
   }
+#if defined(__wasm__)
+  mcl_host_controller_sequence_loaded(seq_track);
+#endif
 
   if (mcl_seq.using_spsx_tracks) {
     SPSXSeqTrack *spsx_seq_track = static_cast<SPSXSeqTrack *>(seq_track);

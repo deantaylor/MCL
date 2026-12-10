@@ -10,6 +10,7 @@
 //
 // Single-threaded — see ABI.md.
 #include "wasm_exports.h"
+#include "host_controller_hooks.h"
 #include "host_imports.h"   // mcl_midi_port_t
 #include "desktop_entry.h"
 
@@ -862,7 +863,7 @@ extern "C" uint32_t mcl_debug_value(int32_t id) {
 // Called once after the hosted GUI loop has stopped, while MIDI is still open.
 extern "C" void mcl_desktop_shutdown_devices(void) {
     if (!mcl_desktop_is_setup_done()) return;
-    mcl_monome_seq_release();
+    mcl_host_controller_release();
     if (!MD.connected) return;
     if (MD.encoder_interface) MD.deactivate_encoder_interface();
     MD.set_rec_mode(0);

@@ -1,3 +1,6 @@
+#if defined(__wasm__)
+#include "host_controller_hooks.h"
+#endif
 #include "GUI/Pages/Sequencer/SeqStepPage.h"
 #include "GUI_hardware.h"
 #include "GUI/Pages/Grid/GridPages.h"
@@ -36,6 +39,7 @@ static uint8_t cond_order_step(uint8_t c, bool forward) {
   return c > SEQ_COND_100PCT ? (uint8_t)(c - 1) : c;
 }
 
+
 namespace {
 
 constexpr uint8_t kStepPageVisibleSteps = 16;
@@ -43,6 +47,35 @@ constexpr uint8_t kStepPageKeyboardKeys = 24;
 
 uint8_t page_step_offset() {
   return SeqPage::page_select * kStepPageVisibleSteps;
+}
+
+uint8_t external_selected_step() {
+#if defined(__wasm__)
+  return mcl_host_controller_held_step();
+#else
+  return 255;
+#endif
+}
+
+bool editor_note_on(uint8_t note) {
+  const uint8_t held = external_selected_step();
+  if (held != 255) return held == note + page_step_offset();
+  return note_interface.is_note_on(note);
+}
+
+uint8_t editor_first_note() {
+  const uint8_t held = external_selected_step();
+  return held != 255 ? held % kStepPageVisibleSteps : note_interface.get_first_trig_note();
+}
+
+bool editor_has_note() {
+  return external_selected_step() != 255 || note_interface.notes_count_on() > 0;
+}
+
+void editor_step_edited() {
+#if defined(__wasm__)
+  mcl_host_controller_step_edited();
+#endif
 }
 
 SeqStepTrackRef step_track_for(uint8_t track) NOINLINE();
@@ -389,7 +422,7 @@ void SeqStepPage::display() {
 
   if (mask_type == MASK_PATTERN &&
       mcl_gui.show_encoder_value(&seq_param4) && (seq_param4.cur > 0) &&
-      (note_interface.notes_count_on() > 0) && (!show_seq_menu) && (is_ptc) &&
+      editor_has_note() && (!show_seq_menu) && (is_ptc) &&
       !(recording)) {
     uint64_t note_mask[2] = {};
     uint8_t note = seq_param4.cur; // + tuning->base;
@@ -413,7 +446,7 @@ void SeqStepPage::display() {
     if (microtiming_overlay_active() &&
         ((MD.microtimingCondition() && active_track.uses_kit_sound()) ||
          mcl_gui.show_encoder_value(&seq_param2)) &&
-        (note_interface.notes_count_on() > 0) && (!show_seq_menu) &&
+        editor_has_note() && (!show_seq_menu) &&
         (!recording)) {
       draw_active_microtiming(active_track, seq_param2.cur, false);
     }
@@ -453,9 +486,10 @@ void SeqStepPage::loop() {
     bool has_kit_sound = active_track.uses_kit_sound();
 
     for (uint8_t n = 0; n < kStepPageVisibleSteps; n++) {
-      if (note_interface.is_note_on(n)) {
+      if (editor_note_on(n)) {
         uint8_t step = n + page_step_offset();
         if (step < active_track.length()) {
+          editor_step_edited();
           bool cond_plock;
           uint8_t condition = active_track.step_conditional_from_knob(
               seq_param1.cur, &cond_plock);
@@ -515,7 +549,7 @@ void SeqStepPage::loop() {
     update_params_queue = false;
   }
 
-  if (note_interface.trig_notes_all_released() && !grid_page.bank_popup) {
+  if (external_selected_step() == 255 && note_interface.trig_notes_all_released() && !grid_page.bank_popup) {
     config_encoders();
     init_encoders_used_clock();
     active_track.end_param_editor();
@@ -527,6 +561,8 @@ void SeqStepPage::loop() {
   }
   MidiUartParent::handle_midi_lock = _midi_lock_tmp;
 }
+
+
 
 void SeqStepPage::send_locks(uint8_t step) {
   SeqStepTrackRef active_track = active_step_track();
@@ -706,9 +742,10 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
     SeqStepTrackRef active_track = active_step_track();
     uint8_t key = event->source;
     uint8_t event_mask = event->mask;
-    uint8_t first_note = note_interface.get_first_trig_note();
+    uint8_t first_note = editor_first_note();
     uint8_t page_offset = page_step_offset();
     uint8_t step = (first_note == 255) ? 255 : first_note + page_offset;
+    if (external_selected_step() != 255) step_select = first_note;
 
     switch (key) {
     // ENCODER BUTTONS
@@ -730,9 +767,10 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
       if (param >= active_track.lock_param_count()) {
         return true;
       }
+      editor_step_edited();
       if (event_mask == EVENT_BUTTON_RELEASED) {
         for (uint8_t n = 0; n < kStepPageVisibleSteps; n++) {
-          if (note_interface.is_note_on(n)) {
+          if (editor_note_on(n)) {
             active_track.clear_step_lock(n + page_offset, param);
           }
         }
@@ -740,7 +778,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
       if (event_mask == EVENT_BUTTON_PRESSED) {
         int8_t lock_idx = active_track.find_param(param);
         for (uint8_t n = 0; n < kStepPageVisibleSteps; n++) {
-          if (note_interface.is_note_on(n)) {
+          if (editor_note_on(n)) {
             uint8_t s = n + page_offset;
             if (lock_idx == -1 || !active_track.step_has_lock(s, lock_idx)) {
               uint8_t value = active_track.current_lock_value(param);
@@ -759,6 +797,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
       const bool func_down = key_interface.event_func_down(event);
       switch (key) {
       case MDX_KEY_COPY: {
+        if (step != 255) editor_step_edited();
         // Note copy
         if (step != 255) {
           opt_copy_step_handler(255);
@@ -775,6 +814,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
         return true;
       }
       case MDX_KEY_PASTE: {
+        if (step != 255) editor_step_edited();
         // Note paste
         reset_undo();
         if (step != 255) {
@@ -795,6 +835,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
         return true;
       }
       case MDX_KEY_CLEAR: {
+        if (step != 255) editor_step_edited();
         // Note clear
         if (step != 255) {
           if (last_step != step) {
@@ -820,7 +861,8 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
           return true;
         }
         for (uint8_t n = 0; n < kStepPageVisibleSteps; n++) {
-          if (note_interface.is_note_on(n)) {
+          if (editor_note_on(n)) {
+            editor_step_edited();
             active_track.toggle_mute(n + page_offset);
           }
         }
@@ -852,6 +894,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
              key == MDX_KEY_UP || key == MDX_KEY_DOWN) &&
             !microtiming_overlay_active() && active_track.uses_kit_sound() &&
             MD.microtimingCondition()) {
+          editor_step_edited();
           set_microtiming_overlay_active(true);
           notify_remote_microtiming(active_track, seq_param2.cur, step);
           // MCL's own ruler shows while the timing knob counts as used.
@@ -860,6 +903,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
         }
         switch (key) {
         case MDX_KEY_YES: {
+          editor_step_edited();
           active_track.preview_step(step);
           reset_on_release = true;
           return true;
@@ -867,6 +911,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
 
         case MDX_KEY_UP:
         case MDX_KEY_DOWN: {
+          editor_step_edited();
           uint8_t num_cond = active_track.condition_count();
           if (MD.microtimingCondition()) {
             // On the Machinedrum's popup the arrows pick the condition only,
@@ -913,7 +958,7 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
           }
           for (uint8_t n = 0; n < kStepPageVisibleSteps; n++) {
             uint8_t held = n + page_offset;
-            if (note_interface.is_note_on(n) && held < active_track.length()) {
+            if (editor_note_on(n) && held < active_track.length()) {
               active_track.cycle_condition_mode(held);
             }
           }
@@ -927,10 +972,12 @@ bool SeqStepPage::handleEvent(gui_event_t *event) {
           return true;
         }
         case MDX_KEY_LEFT: {
+          editor_step_edited();
           seq_param2.cur -= 1;
           return true;
         }
         case MDX_KEY_RIGHT: {
+          editor_step_edited();
           seq_param2.cur += 1;
           return true;
         }
@@ -979,6 +1026,7 @@ void SeqStepMidiEvents::onControlChangeCallback_Midi(uint8_t *msg) {
     return;
   }
 
+  if (external_selected_step() != 255) return; // handled by external controller CC capture
   SeqStepTrackRef active_track = active_step_track();
   uint8_t store_lock = 255;
   for (uint8_t i = 0; i < kStepPageVisibleSteps; i++) {
