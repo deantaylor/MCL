@@ -1,3 +1,6 @@
+#if defined(__wasm__)
+#include "host_controller_hooks.h"
+#endif
 #include "GUI/Pages/Sequencer/SeqPage.h"
 #include "../../../../Drivers/A4/A4.h"
 #include "../../../../Drivers/MD/MD.h"
@@ -1068,7 +1071,6 @@ bool SeqPage::handleEvent(gui_event_t *event) {
     }
     uint8_t key = event->source;
     #if defined(__wasm__)
-    extern uint8_t mcl_host_controller_held_step();
     if (mcl_host_controller_held_step() != 255) return false;
     #endif
     if (note_interface.get_first_md_note() != 255) {

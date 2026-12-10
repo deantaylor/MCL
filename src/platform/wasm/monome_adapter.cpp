@@ -1,5 +1,6 @@
 // Optional Monome controller adapter. Keep controller policy out of MCL core.
 #include "wasm_exports.h"
+#include "host_controller_hooks.h"
 #include "host_imports.h"   // mcl_midi_port_t
 #include "desktop_entry.h"
 
@@ -161,7 +162,7 @@ struct MonomeHarmonyTrack {
 static MonomeHarmonyTrack monome_harmony[16] = {};
 static void monome_reset_harmony() { memset(monome_harmony, 0, sizeof(monome_harmony)); }
 // Native sequence loads (including same-slot reloads) discard the old identity.
-void mcl_host_controller_sequence_loaded(SeqTrack *track) {
+static void monome_on_sequence_loaded(SeqTrack *track) {
     for (uint8_t i = 0; i < 16; ++i) {
         if (track == static_cast<SeqTrack *>(&mcl_seq.md_tracks[i])
 #if !defined(__AVR__)
@@ -192,8 +193,25 @@ static uint64_t monome_consumed_keys = 0;
 static bool monome_quantize_pending = false;
 
 static const char *const monome_scale_names[] = {"CHROMATIC","MAJOR","DORIAN","PHRYGIAN","LYDIAN","MIXOLYDIAN","MINOR","LOCRIAN","HARM MIN","MELOD MIN","MAJ PENT","MIN PENT","SUS PENT","IN SEN","BLUES","MAJ BEBOP","DOM BEBOP","MIN BEBOP","MAJ TRIAD","MIN TRIAD","MAJ7","DOM7","MIN7","MAJ9"};
+static bool monome_on_key(uint8_t, bool);
+static bool monome_on_cc(uint8_t, uint8_t, uint8_t);
+static uint8_t monome_selected_step();
+static void monome_on_step_edited();
+static void monome_release();
+
 extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
+    if (monome_enabled) monome_release();
     monome_enabled = enabled != 0;
+    auto &hooks = host_controller_hooks();
+    hooks = {};
+    if (monome_enabled) {
+        hooks.key = monome_on_key;
+        hooks.cc = monome_on_cc;
+        hooks.sequence_loaded = monome_on_sequence_loaded;
+        hooks.held_step = monome_selected_step;
+        hooks.step_edited = monome_on_step_edited;
+        hooks.release = monome_release;
+    }
     monome_quantize_pending = false;
     monome_reset_harmony();
     monome_tonal_mode = false;
@@ -208,7 +226,7 @@ static void monome_tonal_popup(const char *label, const char *value) {
     MD.popup_text(message, 1);
 }
 static bool monome_scroll_pitch(int direction);
-uint8_t mcl_host_controller_held_step() {
+static uint8_t monome_selected_step() {
     if (!monome_enabled || !monome_held || monome_focus >= 16 ||
         mcl.currentPage() != SEQ_STEP_PAGE || SeqPage::recording ||
         !SeqPage::active_device_is_md() || MD.currentTrack != monome_focus ||
@@ -220,7 +238,7 @@ uint8_t mcl_host_controller_held_step() {
 }
 
 // Invoked at the physical MD key boundary, before SCALE/fill processing.
-bool mcl_host_controller_key(uint8_t key, bool release) {
+static bool monome_on_key(uint8_t key, bool release) {
     if (!monome_enabled || key >= 64) return false;
     const uint64_t bit = uint64_t(1) << key;
     if (release && (monome_consumed_keys & bit)) {
@@ -301,16 +319,53 @@ static void monome_dirty(uint8_t track) {
     (void)track;
 #endif
 }
-void mcl_host_controller_step_edited() {
-    const auto step = mcl_host_controller_held_step();
+static void monome_on_step_edited() {
+    const auto step = monome_selected_step();
     if (step == 255) return;
     monome_delete_on_release = 0;
     monome_dirty(monome_focus);
 }
+// All held-step setup and cleanup is controller-side; the native editor
+// only needs to query the optional selection and report successful edits.
+static void monome_sync_pitch(uint8_t pitch) {
+    const auto note = seq_step_active_track().note_from_pitch_lock(pitch);
+    seq_param4.cur = note == 255 ? 0 : note;
+    seq_param4.old = seq_param4.cur;
+}
+static void monome_begin_hold(uint8_t step) {
+    if (SeqPage::page_select != step / 16) {
+        SeqPage::page_select = step / 16;
+        seq_step_page.check_and_set_page_select();
+    }
+    SeqPage::step_select = step % 16;
+    auto tr = seq_step_active_track();
+    seq_step_page.update_params_queue = false;
+    seq_step_page.show_pitch = tr.uses_step_pitch();
+    seq_param1.cur = tr.knob_conditional_from_step(
+        tr.conditional_id(step), tr.conditional_plock(step));
+    seq_param1.old = seq_param1.cur;
+    seq_param2.cur = tr.timing_encoder_for_step(step);
+    seq_param2.old = seq_param2.cur;
+    seq_param2.min = tr.timing_encoder_min();
+    seq_param2.max = tr.timing_encoder_max();
+    if (tr.uses_note_pitch()) {
+        auto pitch = tr.get_track_lock_implicit(step, tr.pitch_lock_param_id());
+        if (pitch > 127) pitch = tr.default_pitch_lock();
+        monome_sync_pitch(pitch);
+    }
+    seq_step_page.resetEncoderFocus();
+}
+static void monome_end_hold() {
+    seq_step_page.disable_microtiming_overlay();
+    seq_step_page.show_pitch = false;
+    seq_step_page.reset_on_release = false;
+    seq_step_page.config_encoders();
+    seq_step_page.init_encoders_used_clock();
+}
 static void monome_release() {
     const bool was_held = monome_held != 0;
     if (was_held && mcl.currentPage() == SEQ_STEP_PAGE && SeqPage::active_device_is_md() &&
-        MD.connected) seq_step_page.external_end_hold();
+        MD.connected) monome_end_hold();
     if (monome_focus < 16 && MD.connected && device_manager.primary_device() == &MD &&
         monome_focus < 16) {
         auto tr = seq_step_track_for(monome_focus);
@@ -557,7 +612,7 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     monome_pressed_at[step] = read_clock_ms();
     uint8_t params[SPS_PARAMS_PER_TRACK];
     memset(params, 255, sizeof(params));
-    seq_step_page.external_begin_hold(uint8_t(step));
+    monome_begin_hold(uint8_t(step));
     tr.get_step_locks(step, params, true);
     tr.set_live_param_update(false);
     monome_editor = tr.begin_param_editor(params, sizeof(params));
@@ -594,8 +649,8 @@ static bool monome_snap_pitch(uint8_t track, SeqStepTrackRef &tr, uint8_t raw,
     }
     return best_distance < 128;
 }
-bool mcl_host_controller_cc(uint8_t channel, uint8_t cc, uint8_t value) {
-    if (!monome_held || !monome_seq_ready() || mcl_host_controller_held_step() == 255) return false;
+static bool monome_on_cc(uint8_t channel, uint8_t cc, uint8_t value) {
+    if (!monome_held || !monome_seq_ready() || monome_selected_step() == 255) return false;
     uint8_t track = 255, param = 255;
     if (!seq_step_tracks_parse_kit_cc(channel, cc, &track, &param) ||
         track != monome_focus) return false;
@@ -628,7 +683,7 @@ bool mcl_host_controller_cc(uint8_t channel, uint8_t cc, uint8_t value) {
     }
     if (dirty) {
         monome_dirty(track);
-        if (snap) seq_step_page.external_sync_pitch(pitch);
+        if (snap) monome_sync_pitch(pitch);
     }
     return true;
 }

@@ -55,11 +55,6 @@ public:
   virtual void loop();
   virtual void cleanup();
   void send_locks(uint8_t step);
-#if defined(__wasm__)
-  void external_begin_hold(uint8_t step);
-  void external_end_hold();
-  void external_sync_pitch(uint8_t pitch);
-#endif
   bool close_mask_mode();
   bool toggle_mask(uint8_t mask, bool func_down);
   bool should_suppress_mask_shortcut(uint8_t mask);

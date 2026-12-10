@@ -1,3 +1,6 @@
+#if defined(__wasm__)
+#include "host_controller_hooks.h"
+#endif
 #include "GUI/Pages/Sequencer/SeqStepPage.h"
 #include "GUI_hardware.h"
 #include "GUI/Pages/Grid/GridPages.h"
@@ -36,10 +39,6 @@ static uint8_t cond_order_step(uint8_t c, bool forward) {
   return c > SEQ_COND_100PCT ? (uint8_t)(c - 1) : c;
 }
 
-#if defined(__wasm__)
-extern uint8_t mcl_host_controller_held_step();
-extern void mcl_host_controller_step_edited();
-#endif
 
 namespace {
 
@@ -563,44 +562,7 @@ void SeqStepPage::loop() {
   MidiUartParent::handle_midi_lock = _midi_lock_tmp;
 }
 
-#if defined(__wasm__)
-void SeqStepPage::external_begin_hold(uint8_t step) {
-  // Select the native bar so clipboard operations and trig LEDs agree.
-  if (page_select != step / kStepPageVisibleSteps) {
-    page_select = step / kStepPageVisibleSteps;
-    check_and_set_page_select();
-  }
-  step_select = step % kStepPageVisibleSteps;
-  auto tr = active_step_track();
-  update_params_queue = false;
-  show_pitch = tr.uses_step_pitch();
-  seq_param1.cur = tr.knob_conditional_from_step(
-      tr.conditional_id(step), tr.conditional_plock(step));
-  seq_param1.old = seq_param1.cur;
-  seq_param2.cur = tr.timing_encoder_for_step(step);
-  seq_param2.old = seq_param2.cur;
-  seq_param2.min = tr.timing_encoder_min();
-  seq_param2.max = tr.timing_encoder_max();
-  if (tr.uses_note_pitch()) {
-    auto pitch = tr.get_track_lock_implicit(step, tr.pitch_lock_param_id());
-    if (pitch > 127) pitch = tr.default_pitch_lock();
-    external_sync_pitch(pitch);
-  }
-  resetEncoderFocus();
-}
-void SeqStepPage::external_sync_pitch(uint8_t pitch) {
-  const auto note = active_step_track().note_from_pitch_lock(pitch);
-  seq_param4.cur = note == 255 ? 0 : note;
-  seq_param4.old = seq_param4.cur;
-}
-void SeqStepPage::external_end_hold() {
-  disable_microtiming_overlay();
-  show_pitch = false;
-  reset_on_release = false;
-  config_encoders();
-  init_encoders_used_clock();
-}
-#endif
+
 
 void SeqStepPage::send_locks(uint8_t step) {
   SeqStepTrackRef active_track = active_step_track();
