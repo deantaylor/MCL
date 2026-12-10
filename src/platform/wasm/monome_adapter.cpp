@@ -168,9 +168,16 @@ struct MonomeHarmonyTrack {
     int view_degree;
     uint32_t model;
     bool valid;
+    bool follow_initialized;
+    uint64_t follow_trigs;
+    uint8_t follow_locks[64];
 };
 static MonomeHarmonyTrack monome_harmony[16] = {};
-static void monome_reset_harmony() { memset(monome_harmony, 0, sizeof(monome_harmony)); }
+static uint8_t monome_follow_focus = 255;
+static void monome_reset_harmony() {
+    memset(monome_harmony, 0, sizeof(monome_harmony));
+    monome_follow_focus = 255;
+}
 // Native sequence loads (including same-slot reloads) discard the old identity.
 static void monome_on_sequence_loaded(SeqTrack *track) {
     for (uint8_t i = 0; i < 16; ++i) {
@@ -244,6 +251,12 @@ static void monome_tonal_popup() {
     MD.popup_text(message, 1);
 }
 static bool monome_scroll_pitch(int direction);
+static bool monome_snap_pitch(uint8_t, SeqStepTrackRef &, uint8_t, uint8_t &, int16_t &);
+static void monome_follow_native_edits();
+static void monome_follow_degree(MonomeHarmonyTrack &h, int degree) {
+    if (degree < h.view_degree) h.view_degree = degree;
+    else if (degree >= h.view_degree + 8) h.view_degree = degree - 7;
+}
 static uint8_t monome_selected_step() {
     if (!monome_enabled || !monome_held || monome_focus >= 16 ||
         mcl.currentPage() != SEQ_STEP_PAGE || SeqPage::recording ||
@@ -454,6 +467,11 @@ static MonomeHarmonyTrack &monome_harmony_for(uint8_t track, SeqStepTrackRef &tr
             h.base_octave = oct; best_count = count; best_dist = dist;
         }
     }
+    // Start near the machine's current pitch, not the bottom of its range.
+    uint8_t pitch = tr.default_pitch_lock(), snapped = 255;
+    int16_t degree = 0;
+    if (pitch <= 127 && monome_snap_pitch(track, tr, pitch, snapped, degree))
+        h.view_degree = degree - 3;
     return h;
 }
 static int monome_base(const MonomeHarmonyTrack &h, int root, int octave) {
@@ -542,6 +560,8 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
             dirty = true; ++changed;
         }
         if (dirty) monome_dirty(track);
+        // Global harmony edits are not native note-entry events.
+        h.follow_initialized = false;
     }
     monome_applied_root = monome_root_offset;
     monome_applied_scale = monome_scale;
@@ -555,6 +575,7 @@ extern "C" uint32_t mcl_monome_quantize_pending(void) {
 }
 extern "C" uint32_t mcl_monome_seq_focus(void) {
     if (!monome_seq_ready()) return 0xffffffffu;
+    monome_follow_native_edits();
     auto tr = seq_step_track_for(MD.currentTrack);
     return uint32_t(MD.currentTrack) | (uint32_t(tr.uses_note_pitch()) << 8) |
            (uint32_t(tr.length()) << 16) | (uint32_t(tr.step_count()) << 24);
@@ -646,6 +667,16 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
         }
         monome_dirty(track);
     }
+    if (tonal) {
+        auto &h = monome_harmony_for(track, tr);
+        if (h.follow_initialized) {
+            uint8_t locks[SPS_PARAMS_PER_TRACK];
+            memset(locks, 255, sizeof(locks));
+            tr.get_step_locks(step, locks, false);
+            h.follow_locks[step] = locks[param];
+            h.follow_trigs |= bit;
+        }
+    }
     monome_focus = track; monome_model = MD.kit.models[track];
     monome_held |= bit;
     monome_pressed_at[step] = read_clock_ms();
@@ -687,6 +718,61 @@ static bool monome_snap_pitch(uint8_t track, SeqStepTrackRef &tr, uint8_t raw,
         }
     }
     return best_distance < 128;
+}
+// Observe only stored trig/explicit pitch-lock changes in the focused native
+// step editor. Base kit changes, playback and loaded sequences are not edits.
+static void monome_follow_native_edits() {
+    if (!monome_enabled || mcl.currentPage() != SEQ_STEP_PAGE ||
+        SeqPage::recording || !SeqPage::active_device_is_md() ||
+        seq_primary_track_index() != MD.currentTrack) {
+        monome_follow_focus = 255;
+        return;
+    }
+    const uint8_t track = MD.currentTrack;
+    auto tr = seq_step_track_for(track);
+    if (!tr.uses_note_pitch()) { monome_follow_focus = 255; return; }
+    const auto param = tr.pitch_lock_param_id();
+    if (param >= tr.lock_param_count() || param >= SPS_PARAMS_PER_TRACK) return;
+    auto &h = monome_harmony_for(track, tr);
+    const bool baseline = !h.follow_initialized || monome_follow_focus != track;
+    monome_follow_focus = track;
+    uint64_t trigs = 0;
+    bool dirty = false;
+    for (uint8_t step = 0; step < 64; ++step) {
+        const uint64_t bit = uint64_t(1) << step;
+        uint8_t raw = 255;
+        if (step < tr.length() && tr.get_step(step, MASK_PATTERN)) {
+            trigs |= bit;
+            uint8_t locks[SPS_PARAMS_PER_TRACK];
+            memset(locks, 255, sizeof(locks));
+            tr.get_step_locks(step, locks, false);
+            raw = locks[param];
+            const bool edited = !(h.follow_trigs & bit) || raw != h.follow_locks[step];
+            // Monome entry already uses the scale. Do not follow its own
+            // held steps or rewrite previously observed degree identities.
+            if (!baseline && edited && !monome_held) {
+                uint8_t pitch = 255;
+                int16_t degree = 0;
+                const uint8_t source = raw <= 127 ? raw : tr.default_pitch_lock();
+                if (source <= 127 && monome_snap_pitch(track, tr, source, pitch, degree)) {
+                    // Materialize a pitch lock for a newly entered trig even
+                    // if its base pitch already matches the scale.
+                    if (raw != pitch && tr.set_track_locks(step, param, pitch)) {
+                        raw = pitch;
+                        dirty = true;
+                    }
+                    if (raw == pitch) {
+                        h.steps[step] = {degree, pitch, true};
+                        monome_follow_degree(h, degree);
+                    }
+                }
+            }
+        }
+        h.follow_locks[step] = raw;
+    }
+    h.follow_trigs = trigs;
+    h.follow_initialized = true;
+    if (dirty) monome_dirty(track);
 }
 static bool monome_on_cc(uint8_t channel, uint8_t cc, uint8_t value) {
     if (!monome_held || !monome_seq_ready() || monome_selected_step() == 255) return false;
@@ -730,6 +816,7 @@ static bool monome_on_cc(uint8_t channel, uint8_t cc, uint8_t value) {
 // Follow MCL's actual MD step-record state, not the physical REC key edge.
 extern "C" uint32_t mcl_monome_step_record(void) {
     const bool active = monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE && !SeqPage::recording;
+    if (!active) monome_follow_focus = 255;
     return active;
 }
 
