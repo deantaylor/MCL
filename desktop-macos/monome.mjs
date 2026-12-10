@@ -18,7 +18,11 @@ export function renderGrid(state, pulse=true) {
     const pending=((t>>>8)&255)===row||((t>>>16)&255)===row||!!(state.queued[y]&(1<<x));
     out[y*16+x]=active?15:pending?(pulse?11:3):stored?4:0;
   }
-  for(let x=0;x<16;x++)out[96+x]=state.clock>=0&&state.clock<64&&Math.floor(state.clock/4)===x?15:0;
+  if(Number.isInteger(state.clock)&&state.clock>=0&&state.clock<64){
+    const bar=Math.floor(state.clock/16),step=state.clock%16;
+    out[96+bar]=3;
+    out[96+step]=15;
+  }
   return out;
 }
 export function renderSequence(state) {

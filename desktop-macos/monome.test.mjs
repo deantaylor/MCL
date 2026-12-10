@@ -6,7 +6,7 @@ test('OSC rejects truncated packet',()=>assert.throws(()=>decodeOsc(osc('/mcl/gr
 test('grid LED state and reserved bottom row',()=>{
  const state={offset:12,rows:[7,0,0,0,0,0],tracks:Array(16).fill(0xffffffff),queued:[0,0,0,0,0,0],clock:6};
  state.tracks[0]=0xffff0c;state.tracks[1]=0xff0cff;
- const frame=renderGrid(state);assert.deepEqual(frame.slice(0,4),[15,11,4,0]);assert.equal(renderGrid(state,false)[1],3);assert.equal(frame[97],15);assert.deepEqual(frame.slice(112),Array(16).fill(0));
+ const frame=renderGrid(state);assert.deepEqual(frame.slice(0,4),[15,11,4,0]);assert.equal(renderGrid(state,false)[1],3);assert.equal(frame[102],15);assert.deepEqual(frame.slice(112),Array(16).fill(0));
 });
 
 test('adaptive sequence renderer',()=>{
@@ -20,8 +20,8 @@ test('adaptive sequence renderer',()=>{
  assert.deepEqual(renderSequence(state).slice(64),Array(64).fill(0));
 });
 
-test('launcher clock spans 64 steps without separator LEDs',()=>{
+test('launcher clock shows 16 steps plus dim bar marker',()=>{
  const state={offset:0,rows:Array(6).fill(0),tracks:Array(16).fill(0xffffffff),queued:Array(6).fill(0),clock:0};
- for(let step=0;step<64;step++){state.clock=step;const expected=Array(16).fill(0);expected[Math.floor(step/4)]=15;assert.deepEqual(renderGrid(state).slice(96,112),expected)}
+ for(let step=0;step<64;step++){state.clock=step;const expected=Array(16).fill(0);expected[Math.floor(step/16)]=3;expected[step%16]=15;assert.deepEqual(renderGrid(state).slice(96,112),expected)}
  state.clock=255;assert.deepEqual(renderGrid(state).slice(96,112),Array(16).fill(0));
 });
