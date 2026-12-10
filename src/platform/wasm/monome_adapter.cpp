@@ -70,11 +70,12 @@ static bool monome_ready() {
     return mcl_desktop_is_setup_done() && proj.project_loaded &&
            MD.connected && device_manager.primary_device() == &MD;
 }
-static uint16_t monome_row_mask(uint8_t row) {
+static uint16_t monome_row_mask(uint8_t row, uint16_t wanted = 0xffffu) {
     GridRowHeader h;
     if (!proj.read_grid_row_header(&h, row, 0) || !h.active) return 0;
     uint16_t mask = 0;
     for (uint8_t c = 0; c < 16; ++c) {
+        if (!(wanted & (1u << c))) continue;
         if (h.track_type[c] != MD_TRACK_TYPE && h.track_type[c] != MDSPSX_TRACK_TYPE)
             continue;
         EmptyTrack scratch;
@@ -103,6 +104,11 @@ extern "C" uint32_t mcl_monome_row(int32_t row) {
     if (!monome_ready() || row < 0 || row >= GRID_LENGTH) return 0;
     return monome_row_mask(uint8_t(row));
 }
+// Bounded display-only occupancy query: at most one stored clip per call.
+extern "C" uint32_t mcl_monome_cell(int32_t row, int32_t track) {
+    if (!monome_ready() || row < 0 || row >= GRID_LENGTH || track < 0 || track >= 16) return 0;
+    return monome_row_mask(uint8_t(row), uint16_t(1u << track)) != 0;
+}
 extern "C" uint32_t mcl_monome_track(int32_t track) {
     if (!monome_ready() || track < 0 || track >= 16) return 0xffffffffu;
     const auto active = grid_page.active_slots[track];
@@ -123,14 +129,18 @@ extern "C" uint32_t mcl_monome_clock(void) {
     if (!monome_ready() || MidiClock.state != MidiClockClass::STARTED) return 255;
     return MidiClock.div16th_counter % 64;
 }
+static bool monome_queue_load(uint8_t row, uint16_t mask) {
+    if (!mask) return false;
+    uint8_t selected[NUM_SLOTS] = {};
+    for (uint8_t c = 0; c < 16; ++c) selected[c] = (mask >> c) & 1;
+    return grid_task.load_queue.put(mcl_cfg.load_mode, row, selected);
+}
 extern "C" uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save) {
     if (!monome_ready() || row < 0 || row >= GRID_LENGTH || !mask ||
         (mask & 0xffff0000u) || (save != 0 && save != 1)) return 0;
-    if (!save) mask &= monome_row_mask(uint8_t(row));
-    if (!mask) return 0;
+    if (!save) return monome_queue_load(uint8_t(row), monome_row_mask(uint8_t(row), uint16_t(mask)));
     uint8_t selected[NUM_SLOTS] = {};
     for (uint8_t c = 0; c < 16; ++c) selected[c] = (mask >> c) & 1;
-    if (!save) return grid_task.load_queue.put(mcl_cfg.load_mode, uint8_t(row), selected);
 #if MCL_FEATURE_GRID_SAVE_QUEUE
     return grid_task.save_queue.put(uint8_t(row), selected, SAVE_SEQ);
 #else
@@ -764,7 +774,8 @@ extern "C" uint32_t mcl_monome_grid_press(int32_t row, uint32_t mask, int32_t mo
     if (mode == 2 && page == GRID_SAVE_PAGE)
         return monome_save_slot(row, mask, false);
     if (mode != 2 && page != GRID_SAVE_PAGE && page != SEQ_STEP_PAGE) {
-        if (monome_row_mask(uint8_t(row)) & mask) return mcl_monome_action(row, mask, 0);
+        const uint16_t occupied = monome_row_mask(uint8_t(row), uint16_t(mask));
+        if (occupied) return monome_queue_load(uint8_t(row), occupied);
         if (mode == 0 && (mask & (mask-1)) == 0) {
             uint8_t track = 0;
             while (!(mask & (1u << track))) ++track;
