@@ -51,3 +51,9 @@ test('changing scale retains a dim marker for an off-scale programmed trig',()=>
  const s={focus:0,tonal:true,length:16,page:0,playhead:255,steps:Array(64).fill(0),notes:[0,2,4,5,7,9,11,12]};s.steps[3]=1|(3<<8);
  assert.equal(renderSequence(s).filter(v=>v===5).length,1);s.notes=[0,2,3,5,7,8,10,12];assert.equal(renderSequence(s)[5*16+3],15);
 });
+
+test('stable degree row stays visible even when target pitch exceeds machine range',()=>{
+ const s={focus:0,tonal:true,length:16,page:0,playhead:255,steps:Array(64).fill(0),notes:[12,14,16,17,19,21,23,255]};
+ s.steps[2]=1|(0<<8)|(8<<16);assert.equal(renderSequence(s)[2],5);
+ s.steps[2]=1|(16<<8)|(3<<16);assert.equal(renderSequence(s)[5*16+2],15);
+});

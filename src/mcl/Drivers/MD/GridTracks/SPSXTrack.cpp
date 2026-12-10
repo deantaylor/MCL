@@ -237,6 +237,10 @@ void SPSXTrack::load_seq_data(SeqTrack *seq_track) {
   if (seq_track == nullptr) {
     return;
   }
+#if defined(__wasm__)
+  extern void mcl_monome_sequence_loaded(SeqTrack *track);
+  mcl_monome_sequence_loaded(seq_track);
+#endif
 
   if (mcl_seq.using_spsx_tracks) {
     SPSXSeqTrack *spsx_seq_track = static_cast<SPSXSeqTrack *>(seq_track);

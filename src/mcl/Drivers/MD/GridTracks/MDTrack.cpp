@@ -258,6 +258,10 @@ void MDTrack::load_seq_data(SeqTrack *seq_track) {
   if (seq_track == nullptr) {
     return;
   }
+#if defined(__wasm__)
+  extern void mcl_monome_sequence_loaded(SeqTrack *track);
+  mcl_monome_sequence_loaded(seq_track);
+#endif
 
   MDSeqTrack *md_seq_track = (MDSeqTrack *)seq_track;
   uint8_t *dest = md_seq_track->data();

@@ -941,16 +941,39 @@ static uint32_t monome_pressed_at[64] = {};
 static uint8_t monome_focus = 255;
 static uint32_t monome_model = 0;
 static bool monome_editor = false;
-static uint8_t monome_root = 0, monome_scale = 1, monome_octave = 0;
+static uint8_t monome_root = 0, monome_scale = 1;
+static int monome_octave = 0, monome_root_offset = 0;
+static int monome_applied_root = 0, monome_applied_octave = 0;
+static uint8_t monome_applied_scale = 1;
+// Runtime degree identity, independent of the currently rendered pitch lock.
+struct MonomeDegree { int16_t degree; uint8_t pitch; bool valid; };
+struct MonomeHarmonyTrack {
+    MonomeDegree steps[64];
+    int base_octave;
+    uint32_t model;
+    bool valid;
+};
+static MonomeHarmonyTrack monome_harmony[16] = {};
+static void monome_reset_harmony() { memset(monome_harmony, 0, sizeof(monome_harmony)); }
+// Native sequence loads (including same-slot reloads) discard the old identity.
+void mcl_monome_sequence_loaded(SeqTrack *track) {
+    for (uint8_t i = 0; i < 16; ++i) {
+        if (track == static_cast<SeqTrack *>(&mcl_seq.md_tracks[i])
+#if !defined(__AVR__)
+            || track == static_cast<SeqTrack *>(&mcl_seq.spsx_tracks[i])
+#endif
+        ) monome_harmony[i].valid = false;
+    }
+}
 static bool monome_enabled = false, monome_tonal_mode = false;
 static uint64_t monome_consumed_keys = 0;
 static bool monome_quantize_pending = false;
-static int monome_octave_pending = 0;
+
 static const char *const monome_scale_names[] = {"CHROMATIC","MAJOR","DORIAN","PHRYGIAN","LYDIAN","MIXOLYDIAN","MINOR","LOCRIAN","HARM MIN","MELOD MIN","MAJ PENT","MIN PENT","SUS PENT","IN SEN","BLUES","MAJ BEBOP","DOM BEBOP","MIN BEBOP","MAJ TRIAD","MIN TRIAD","MAJ7","DOM7","MIN7","MAJ9"};
 extern "C" uint32_t mcl_monome_enable(uint32_t enabled) {
     monome_enabled = enabled != 0;
     monome_quantize_pending = false;
-    monome_octave_pending = 0;
+    monome_reset_harmony();
     monome_tonal_mode = false;
     monome_consumed_keys = 0;
     return 1;
@@ -998,10 +1021,10 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
     static const char *const roots[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     char value[8];
     switch (key) {
-    case MDX_KEY_LEFT: monome_root = (monome_root + 11) % 12; monome_tonal_popup("KEY", roots[monome_root]); break;
-    case MDX_KEY_RIGHT: monome_root = (monome_root + 1) % 12; monome_tonal_popup("KEY", roots[monome_root]); break;
-    case MDX_KEY_UP: if (monome_octave < 8) { ++monome_octave; ++monome_octave_pending; } snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
-    case MDX_KEY_DOWN: if (monome_octave > 0) { --monome_octave; --monome_octave_pending; } snprintf(value,sizeof(value),"%u",unsigned(monome_octave)); monome_tonal_popup("OCT",value); break;
+    case MDX_KEY_LEFT: --monome_root_offset; monome_root = (monome_root + 11) % 12; monome_quantize_pending = true; monome_tonal_popup("KEY", roots[monome_root]); break;
+    case MDX_KEY_RIGHT: ++monome_root_offset; monome_root = (monome_root + 1) % 12; monome_quantize_pending = true; monome_tonal_popup("KEY", roots[monome_root]); break;
+    case MDX_KEY_UP: if (monome_octave < 8) { ++monome_octave; monome_quantize_pending = true; } snprintf(value,sizeof(value),"%+d",monome_octave); monome_tonal_popup("OCT",value); break;
+    case MDX_KEY_DOWN: if (monome_octave > -8) { --monome_octave; monome_quantize_pending = true; } snprintf(value,sizeof(value),"%+d",monome_octave); monome_tonal_popup("OCT",value); break;
     case MDX_KEY_SCALE: monome_scale = (monome_scale + 1) % 24; monome_quantize_pending = true; monome_tonal_popup("SCALE",monome_scale_names[monome_scale]); break;
     default: return false;
     }
@@ -1035,68 +1058,112 @@ static bool monome_seq_ready() {
         monome_model != MD.kit.models[MD.currentTrack])) monome_release();
     return true;
 }
-// Quantize active trigs only, across live MD tracks. Run between host
-// ticks, not inside the incoming MIDI key callback.
+// A degree is an ordinal relative to the track's eight-row pitch window.
+// Floor division allows notes below the window; short scales continue into
+// the following octave without collapsing different row identities.
+static int monome_degree_note(int degree, const scale_t *scale, int base) {
+    int oct = degree / int(scale->size), index = degree % int(scale->size);
+    if (index < 0) { index += scale->size; --oct; }
+    return base + oct * 12 + scale->pitches[index];
+}
+static uint8_t monome_exact_pitch(SeqStepTrackRef &tr, int note) {
+    if (note < 0 || note > 127) return 255;
+    const auto pitch = tr.pitch_lock_from_note(note);
+    return pitch <= 127 && tr.note_from_pitch_lock(pitch) == note ? pitch : 255;
+}
+static MonomeHarmonyTrack &monome_harmony_for(uint8_t track, SeqStepTrackRef &tr) {
+    auto &h = monome_harmony[track];
+    if (h.valid && h.model == MD.kit.models[track]) return h;
+    memset(&h, 0, sizeof(h));
+    h.valid = true; h.model = MD.kit.models[track];
+    const scale_t *scale = scales[monome_applied_scale];
+    int best_count = -1, best_dist = 10000;
+    for (int oct = -12; oct <= 22; ++oct) {
+        const int base = monome_applied_root + 12 * (oct + monome_applied_octave);
+        int count = 0;
+        for (int d = 0; d < 8; ++d)
+            if (monome_exact_pitch(tr, monome_degree_note(d, scale, base)) != 255) ++count;
+        const int dist = oct < 0 ? -oct : oct;
+        if (count > best_count || (count == best_count && dist < best_dist)) {
+            h.base_octave = oct; best_count = count; best_dist = dist;
+        }
+    }
+    return h;
+}
+static int monome_base(const MonomeHarmonyTrack &h, int root, int octave) {
+    return root + 12 * (h.base_octave + octave);
+}
+static uint8_t monome_step_pitch(SeqStepTrackRef &tr, uint8_t step, uint8_t param) {
+    auto p = tr.get_track_lock_implicit(step, param);
+    return p <= 127 ? p : tr.default_pitch_lock();
+}
+static MonomeDegree &monome_observe(uint8_t track, uint8_t step, SeqStepTrackRef &tr) {
+    auto &h = monome_harmony_for(track, tr);
+    auto &entry = h.steps[step];
+    const auto param = tr.pitch_lock_param_id();
+    if (!tr.get_step(step, MASK_PATTERN) || param >= tr.lock_param_count()) {
+        entry.valid = false; return entry;
+    }
+    const auto pitch = monome_step_pitch(tr, step, param);
+    if (pitch > 127) { entry.valid = false; return entry; }
+    if (entry.valid && entry.pitch == pitch) return entry;
+    const int note = tr.note_from_pitch_lock(pitch);
+    if (note > 127) { entry.valid = false; return entry; }
+    const auto *scale = scales[monome_applied_scale];
+    const int base = monome_base(h, monome_applied_root, monome_applied_octave);
+    int best = 0, distance = 100000;
+    // Prefer exact notes in the visible window, then nearest old-scale degree.
+    for (int d = -512; d <= 512; ++d) {
+        const int n = monome_degree_note(d, scale, base);
+        const int diff = n > note ? n - note : note - n;
+        if (diff < distance || (diff == distance && d >= 0 && d < 8 && (best < 0 || best >= 8))) {
+            distance = diff; best = d;
+        }
+    }
+    entry = {int16_t(best), pitch, true};
+    return entry;
+}
+// Apply only between runtime ticks. Pitch locks remain the native playback
+// source; stable degree identity survives multiple harmony changes.
 extern "C" uint32_t mcl_monome_quantize_pending(void) {
-    const bool quantize = monome_quantize_pending;
-    const int transpose = 12 * monome_octave_pending;
-    if (!quantize && !transpose) return 0;
+    if (!monome_quantize_pending) return 0;
     monome_quantize_pending = false;
-    monome_octave_pending = 0;
-    if (!monome_ready() || !seq_step_tracks_available()) return 0;
+    if (!monome_ready() || !seq_step_tracks_available()) {
+        monome_root_offset = monome_applied_root;
+        monome_root = uint8_t((monome_applied_root % 12 + 12) % 12);
+        monome_scale = monome_applied_scale; monome_octave = monome_applied_octave;
+        return 0;
+    }
     grid_task.service_host_arranger_load_before_edit();
-    const scale_t *scale = scales[monome_scale];
-    if (!scale || !scale->size) return 0;
+    const auto *scale = scales[monome_scale];
     uint32_t changed = 0, missed = 0;
     for (uint8_t track = 0; track < 16; ++track) {
         auto tr = seq_step_track_for(track);
-        if (!tr.uses_note_pitch()) continue;
-        const uint8_t param = tr.pitch_lock_param_id();
+        if (!tr.uses_note_pitch()) { monome_harmony[track].valid = false; continue; }
+        auto &h = monome_harmony_for(track, tr);
+        const auto param = tr.pitch_lock_param_id();
         if (param >= tr.lock_param_count()) continue;
-        // Cache playable pitches in the new scale, across all octaves.
-        uint8_t playable[128];
-        memset(playable, 255, sizeof(playable));
-        for (int n = 0; n < 128; ++n) {
-            const int pc = (n + 12 - monome_root) % 12;
-            bool in_scale = false;
-            for (uint8_t d = 0; d < scale->size; ++d)
-                if (scale->pitches[d] == pc) { in_scale = true; break; }
-            if (quantize && !in_scale) continue;
-            const uint8_t pitch = tr.pitch_lock_from_note(n);
-            if (pitch <= 127 && tr.note_from_pitch_lock(pitch) == n)
-                playable[n] = pitch;
-        }
+        const int base = monome_base(h, monome_root_offset, monome_octave);
         bool dirty = false;
-        for (uint8_t step = 0; step < tr.length() && step < 64; ++step) {
-            if (!tr.get_step(step, MASK_PATTERN)) continue;
-            auto pitch = tr.get_track_lock_implicit(step, param);
-            if (pitch > 127) pitch = tr.default_pitch_lock();
-            if (pitch > 127) { ++missed; continue; }
-            const int note = tr.note_from_pitch_lock(pitch);
-            if (note > 127) { ++missed; continue; }
-            const int target = note + transpose;
-            if (target < 0 || target > 127) { ++missed; continue; }
-            if (!transpose && playable[note] != 255) continue;
-            int best = -1, distance = 128;
-            // Ascending search resolves equal distances toward lower pitch.
-            for (int n = 0; n < 128; ++n) {
-                if (playable[n] == 255) continue;
-                // An octave move must preserve pitch class and interval.
-                // Never substitute a different pitch at the machine limit.
-                if (transpose && !quantize && n != target) continue;
-                const int d = n > target ? n - target : target - n;
-                if (d < distance) { best = n; distance = d; }
-            }
-            if (best < 0 || !tr.set_track_locks(step, param, playable[best])) {
-                ++missed; continue;
-            }
+        for (uint8_t step = 0; step < 64; ++step) {
+            if (step >= tr.length()) { h.steps[step].valid = false; continue; }
+            auto &entry = monome_observe(track, step, tr);
+            if (!entry.valid) continue;
+            const auto pitch = monome_exact_pitch(tr, monome_degree_note(entry.degree, scale, base));
+            if (pitch == 255) { ++missed; continue; }
+            if (pitch == entry.pitch) continue;
+            if (!tr.set_track_locks(step, param, pitch)) { ++missed; continue; }
+            entry.pitch = pitch;
             dirty = true; ++changed;
         }
         if (dirty) monome_dirty(track);
     }
+    monome_applied_root = monome_root_offset;
+    monome_applied_scale = monome_scale;
+    monome_applied_octave = monome_octave;
     if (missed) {
         char msg[32];
-        snprintf(msg, sizeof(msg), "%s: %u SKIPPED", transpose ? "OCT" : "SCALE", unsigned(missed));
+        snprintf(msg, sizeof(msg), "TONAL: %u SKIPPED", unsigned(missed));
         MD.popup_text(msg, monome_tonal_mode ? 1 : 0);
     }
     return changed;
@@ -1120,8 +1187,13 @@ extern "C" uint32_t mcl_monome_seq_step(int32_t step) {
             if (pitch <= 127) note = tr.note_from_pitch_lock(pitch);
         }
     }
+    uint32_t row = 0;
+    if (tr.uses_note_pitch()) {
+        auto &entry = monome_observe(MD.currentTrack, uint8_t(step), tr);
+        if (entry.valid && entry.degree >= 0 && entry.degree < 8) row = entry.degree + 1;
+    }
     return uint32_t(tr.get_step(step, MASK_PATTERN)) |
-           (uint32_t((monome_held >> step) & 1u) << 1) | (note << 8);
+           (uint32_t((monome_held >> step) & 1u) << 1) | (note << 8) | (row << 16);
 }
 // The pitch backend takes machine-relative notes, not absolute MIDI notes.
 // Choose the nearest octave with a complete playable scale when possible.
@@ -1131,33 +1203,18 @@ extern "C" uint32_t mcl_monome_seq_note(int32_t degree) {
     if (!tr.uses_note_pitch()) return 255;
     const scale_t *scale = scales[monome_scale];
     if (!scale || !scale->size) return 255;
-    // Eight consecutive degrees; short scales continue into the next octave.
-    const int count = 8;
-    if (degree >= count) return 255;
-    int best_oct = -1, best_count = -1, best_distance = 100;
-    for (int oct = 0; oct <= 10; ++oct) {
-        int valid = 0;
-        for (int d = 0; d < count; ++d) {
-            int n = monome_root + 12 * oct + 12 * (d / scale->size) +
-                    scale->pitches[d % scale->size];
-            if (n <= 127 && tr.pitch_lock_from_note(n) != 255) ++valid;
-        }
-        int distance = oct - monome_octave;
-        if (distance < 0) distance = -distance;
-        if (valid > 0 && (best_count <= 0 || distance < best_distance || (distance == best_distance && valid > best_count))) {
-            best_oct = oct; best_count = valid; best_distance = distance;
-        }
-    }
-    if (best_oct < 0) return 255;
-    int note = monome_root + 12 * best_oct + 12 * (degree / scale->size) +
-               scale->pitches[degree % scale->size];
-    return note <= 127 && tr.pitch_lock_from_note(note) != 255 ? note : 255;
+    const auto &h = monome_harmony_for(MD.currentTrack, tr);
+    const int note = monome_degree_note(degree, scale,
+        monome_base(h, monome_root_offset, monome_octave));
+    return monome_exact_pitch(tr, note) == 255 ? 255 : note;
 }
 // Host-only development entry, not a Monome control assignment.
 extern "C" uint32_t mcl_monome_tonal(int32_t root, int32_t scale, int32_t octave) {
-    if (root < 0 || root > 11 || scale < 0 || scale >= 24 || octave < 0 || octave > 8) return 0;
+    if (root < 0 || root > 11 || scale < 0 || scale >= 24 || octave < -8 || octave > 8) return 0;
     monome_release();
+    monome_root_offset += root - int(monome_root);
     monome_root = root; monome_scale = scale; monome_octave = octave;
+    monome_quantize_pending = true;
     return 1;
 }
 extern "C" uint32_t mcl_monome_seq_release(void) {
@@ -1172,7 +1229,7 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     if (!down) {
         if (!(monome_held & bit)) return 0;
         if ((monome_delete_on_release & bit) && uint32_t(read_clock_ms() - monome_pressed_at[step]) < 300u) {
-            tr.clear_step(step); monome_dirty(track);
+            tr.clear_step(step); monome_harmony[track].steps[step].valid = false; monome_dirty(track);
         }
         monome_held &= ~bit; monome_delete_on_release &= ~bit;
         if (!monome_held) monome_release();
@@ -1194,6 +1251,10 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     else {
         if (tonal && !tr.set_track_locks(step, param, pitch)) return 0;
         tr.set_step(step, MASK_PATTERN, true);
+        if (tonal) {
+            monome_harmony[track].steps[step].valid = false;
+            monome_observe(track, uint8_t(step), tr);
+        }
         monome_dirty(track);
     }
     monome_focus = track; monome_model = MD.kit.models[track];
@@ -1219,7 +1280,10 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
         uint64_t bit = uint64_t(1) << step;
         if (monome_held & bit) {
             monome_delete_on_release &= ~bit;
-            if (tr.set_track_locks(step, param, value)) monome_dirty(track);
+            if (tr.set_track_locks(step, param, value)) {
+                if (tr.uses_note_pitch() && param == tr.pitch_lock_param_id()) monome_harmony[track].steps[step].valid = false;
+                monome_dirty(track);
+            }
         }
     }
     return true;
