@@ -44,8 +44,8 @@ export class Monome {
   constructor({onKey,onDisconnect,deviceId,log=console.log}={}) {
     this.onKey=onKey;this.onDisconnect=onDisconnect;this.deviceId=deviceId;this.log=log;this.socket=dgram.createSocket('udp4');this.port=0;this.device=null;this.last=null;this.state=null;this.closed=false;
     this.socket.on('error',e=>log('Monome: '+e.message));
-    this.socket.on('message',(b,r)=>{if(r.address!=='127.0.0.1')return;try{this.receive(decodeOsc(b),r.port)}catch{}});
-    this.socket.bind(0,'127.0.0.1',()=>{if(this.closed)return;this.port=this.socket.address().port;this.discover();this.timer=setInterval(()=>{this.discover();this.paint()},250)});
+    this.socket.on('message',(b,r)=>{if(this.closed||r.address!=='127.0.0.1')return;try{this.receive(decodeOsc(b),r.port)}catch{}});
+    this.socket.bind(0,'127.0.0.1',()=>{if(this.closed){this.socket.close();return}this.port=this.socket.address().port;this.discover();this.timer=setInterval(()=>{this.discover();this.paint()},250)});
   }
   send(port,address,...args){if(!this.closed&&this.port)this.socket.send(osc(address,...args),port,'127.0.0.1',()=>{})}
   discover(){
@@ -84,5 +84,17 @@ export class Monome {
     }
     this.last=leds;
   }
-  close(){if(this.closed)return; if(this.device?.ready)this.send(this.device.port,'/mcl/grid/led/all',0);this.closed=true;clearInterval(this.timer);this.socket.close()}
+  close(){
+    if(this.closed)return this.closePromise??Promise.resolve();
+    this.closed=true;clearInterval(this.timer);
+    this.closePromise=new Promise(resolve=>{
+      if(!this.port){resolve();return}
+      const finish=()=>{try{this.socket.close(()=>resolve())}catch{resolve()}};
+      if(this.device?.ready){
+        // Wait for UDP send completion before destroying the socket.
+        this.socket.send(osc('/mcl/grid/led/all',0),this.device.port,'127.0.0.1',err=>{if(err)this.log('Monome clear: '+err.message);finish()});
+      }else finish();
+    });
+    return this.closePromise;
+  }
 }

@@ -21,3 +21,5 @@ Use a disposable copy of a project; do not test saves against your only copy. Qu
 Default is C major. The melodic renderer chooses the nearest playable octave for the machine's tuning table rather than assuming octave zero is playable. Scales with fewer than seven distinct notes leave unused rows; scales with more than seven use a first-eight-note window pending pitch navigation.
 
 Playable empty sequencer cells use uniform dim brightness, without beat separators. Active notes and playhead remain highlighted.
+
+Normal app quit clears the connected Monome and sends MD record/key/encoder/enhanced GUI and MIDI release commands before closing CoreMIDI. Forced termination or a physically disconnected device cannot guarantee cleanup.

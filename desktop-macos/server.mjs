@@ -160,20 +160,27 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
   if(req.method==='GET'){listMidi().then(devices=>json(200,{devices,saved:readMidiPrefs(),active:activeMidi,states:midiState})).catch(e=>json(503,{error:e.message}));return}
   if(req.method==='POST'){let body='';req.on('data',b=>{body+=b;if(body.length>4096)req.destroy()});req.on('end',async()=>{try{const p=normalizePrefs(JSON.parse(body));const devices=await listMidi();if(p.ports.some(port=>!['input','output'].every(k=>port[k]===null||devices.some(d=>d.direction===(k==='input'?'IN':'OUT')&&d.id===port[k]))))throw Error('MIDI endpoint unavailable; refresh list');fs.mkdirSync(path.dirname(midiPrefs),{recursive:true});const tmp=midiPrefs+'.'+randomBytes(8).toString('hex');fs.writeFileSync(tmp,JSON.stringify(p),{mode:0o600});fs.renameSync(tmp,midiPrefs);json(200,{restartRequired:true})}catch(e){json(400,{error:e.message})}});return}
 }if(req.method==='GET'&&u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(fs.readFileSync(path.join(here,'panel.html'),'utf8').replace('__TOKEN__',token).replace('__NATIVE__',nativeMode?'true':'false'));return}if(req.method==='GET'&&u.pathname==='/midi-stream.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fs.readFileSync(path.join(here,'midi-stream.mjs')));return}if(req.method==='GET'&&u.pathname==='/events'&&u.searchParams.get('token')===token){if(client){client.end();buttonInput('panel',{type:'release'})}client=res;res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});send(status);if(frame)send(frame);if(encoderValues)send(encoderValues);res.on('close',()=>{if(client===res){client=null;buttonInput('panel',{type:'release'})}});return}if(req.method==='POST'&&u.pathname==='/input'&&req.headers['x-mcl-token']===token){let body='';req.on('data',b=>{body+=b;if(body.length>300000)req.destroy()});req.on('end',()=>{try{const m=JSON.parse(body);if(m.type==='monomeAction'&&monome&&['offset','load','save','page','tonal','release'].includes(m.op)){if(['view','page','tonal','release'].includes(m.op))releaseMonome();worker.postMessage(m);res.writeHead(204);res.end();return}if(!['button','encoder','encoderButton','release','midi','perfDelta','mixerDelta','mixerMute','pointer'].includes(m.type))throw Error();if(!(nativeMode&&m.type==='midi'))buttonInput('panel',m);res.writeHead(204);res.end()}catch{res.writeHead(400);res.end()}});return}res.writeHead(404);res.end()});server.listen(0,'127.0.0.1',()=>console.log('Open http://127.0.0.1:'+server.address().port));let exitCode=0,shutdownTimer=null;
-function finishShutdown(){
-  if(!workerStopped)return;
+let shutdownFinishing=false,monomeClosed=Promise.resolve();
+async function finishShutdown(){
+  if(!workerStopped||shutdownFinishing)return;shutdownFinishing=true;
+  // All worker MIDI messages precede its exit. Close bridge stdin, allowing
+  // the helper to consume queued messages before it exits naturally.
+  const drains=native.filter(Boolean).map(child=>new Promise(resolve=>{
+    if(child.exitCode!==null||child.signalCode!==null){resolve();return}
+    child.once('exit',resolve);child.once('error',resolve);child.stdin.end();
+  }));
+  await Promise.all([monomeClosed,...drains]);
   clearTimeout(shutdownTimer);
   process.exit(exitCode||(!workerClean||workerFailure?1:0));
 }
 function shutdown(code=0){
   if(shuttingDown)return;shuttingDown=true;exitCode=typeof code==='number'?code:0;
-  clearInterval(midiTimer);clearTimeout(controllerRetry);monome?.close();
+  clearInterval(midiTimer);clearTimeout(controllerRetry);monomeClosed=monome?.close()??Promise.resolve();
   controller?.stdin.end();controller?.kill();
-  for(let i=0;i<3;i++)disconnectNative(i,'Shutdown');
   client?.end();server.close();
+  shutdownTimer=setTimeout(()=>{console.error('Device shutdown timed out');for(let i=0;i<3;i++)disconnectNative(i,'Shutdown timeout');process.exit(1)},4000);
   if(workerStopped){finishShutdown();return}
   worker.postMessage({type:'stop'});
-  shutdownTimer=setTimeout(()=>{console.error('Firmware shutdown timed out');process.exit(1)},4000);
 }
 process.on('SIGINT',()=>shutdown());process.on('SIGTERM',()=>shutdown());
 if(autoMidi)void reconcileMidi();

@@ -1076,3 +1076,16 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
 extern "C" uint32_t mcl_monome_step_record(void) {
     return monome_ready() && mcl.currentPage() == SEQ_STEP_PAGE && !SeqPage::recording;
 }
+
+// Called once after the hosted GUI loop has stopped, while MIDI is still open.
+extern "C" void mcl_desktop_shutdown_devices(void) {
+    if (!mcl_desktop_is_setup_done()) return;
+    monome_release();
+    if (!MD.connected) return;
+    if (MD.encoder_interface) MD.deactivate_encoder_interface();
+    MD.set_rec_mode(0);
+    MD.deactivate_key_interface();
+    MD.set_key_repeat(0);
+    MD.deactivate_enhanced_gui();
+    MD.deactivate_enhanced_midi();
+}

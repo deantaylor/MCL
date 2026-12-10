@@ -50,3 +50,5 @@ MCL_WASM_EXPORT("monome_seq_release", "mcl_monome_seq_release", optional, "uint3
 MCL_WASM_EXPORT("monome_seq_key", "mcl_monome_seq_key", optional, "uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note, int32_t down);")
 
 MCL_WASM_EXPORT("monome_step_record", "mcl_monome_step_record", optional, "uint32_t mcl_monome_step_record(void);")
+
+MCL_WASM_EXPORT("desktop_shutdown_devices", "mcl_desktop_shutdown_devices", optional, "void mcl_desktop_shutdown_devices(void);")
