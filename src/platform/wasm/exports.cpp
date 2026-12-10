@@ -1021,12 +1021,16 @@ bool mcl_monome_tonal_key(uint8_t key, bool release) {
             !key_interface.is_key_down(MDX_KEY_FUNC) &&
             !key_interface.is_key_down(MDX_KEY_PATSONG) &&
             !key_interface.is_key_down(MDX_KEY_SCALE) &&
-            !key_interface.is_key_down(MDX_KEY_YES) &&
+            key_interface.is_key_down(MDX_KEY_YES) &&
             !key_interface.is_key_down(MDX_KEY_NO) &&
+            !key_interface.is_key_down(MDX_KEY_BANKGROUP) &&
+            !key_interface.is_key_down(MDX_KEY_GLOBAL) &&
             !note_interface.notes_on && !monome_held &&
             !SeqPage::show_seq_menu && SeqPage::mask_type == MASK_PATTERN &&
+            !SeqPage::microtiming_overlay_active() &&
             monome_scroll_pitch(key == MDX_KEY_UP ? 1 : -1)) {
-            monome_consumed_keys |= bit; return true;
+            monome_consumed_keys |= bit | (uint64_t(1) << MDX_KEY_YES);
+            return true;
         }
         return false;
     }
