@@ -26,17 +26,35 @@ export function renderGrid(state, pulse=true, activeLevel=12) {
   }
   return out;
 }
+// Use a single shared mapping for rendering and key input. Notes outside
+// the selected scale/window remain visible as dim trigs at the nearest row.
+export function sequenceNoteRow(notes,note) {
+  let best=-1,distance=Infinity;
+  for(let y=0;y<8;y++){const n=notes[7-y];if(!Number.isInteger(n)||n===255)continue;const d=Math.abs(n-note);if(d<distance){best=y;distance=d}}
+  return best<0?7:best;
+}
 export function renderSequence(state) {
   const out=Array(128).fill(0);
   if(state.focus===255)return out;
-  for(let y=0;y<(state.tonal?8:4);y++)for(let x=0;x<16;x++){
-    const step=state.tonal?state.page*16+x:y*16+x;
+  if(!state.tonal){
+    for(let step=0;step<Math.min(64,state.length);step++){
+      const v=state.steps[step]>>>0;
+      out[step]=(v&1)?((v&2)?12:15):step===state.playhead?7:0;
+    }
+    return out;
+  }
+  for(let x=0;x<16;x++){
+    const step=state.page*16+x;
     if(step>=state.length)continue;
     const v=state.steps[step]>>>0;
-    const note=state.tonal?state.notes[7-y]:-1;
-    if(state.tonal&&note===255)continue;
-    const active=(v&1)!==0&&(!state.tonal||((v>>>8)&255)===note);
-    out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:0;
+    // Show the time cursor independently of pitch availability or selected page.
+    if(state.playhead!==255&&x===state.playhead%16)
+      for(let y=0;y<8;y++)out[y*16+x]=Math.floor(state.playhead/16)===state.page?7:2;
+    if(v&1){
+      const note=(v>>>8)&255,y=sequenceNoteRow(state.notes,note);
+      const exact=state.notes[7-y]===note&&note!==255;
+      out[y*16+x]=(v&2)?12:exact?15:5;
+    }
   }
   return out;
 }

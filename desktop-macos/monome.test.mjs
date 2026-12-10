@@ -41,3 +41,13 @@ test('sound-only slots remain dark even when marked loaded or queued',()=>{
  const s={offset:12,rows:Array(6).fill(0),tracks:Array(16).fill(0xffffffff),queued:[2,0,0,0,0,0],clock:6};s.tracks[0]=0xffff0c;
  assert.deepEqual(renderGrid(s).slice(0,2),[0,0]);s.cursorRow=12;s.cursorCol=0;assert.equal(renderGrid(s)[0],15);
 });
+
+test('tonal playhead spans all eight rows, even with unavailable pitches or another page playing',()=>{
+ const s={focus:0,tonal:true,length:64,page:0,playhead:18,steps:Array(64).fill(0),notes:[0,2,4,5,7,9,255,255]};
+ for(let y=0;y<8;y++)assert.equal(renderSequence(s)[y*16+2],2);
+ s.page=1;for(let y=0;y<8;y++)assert.equal(renderSequence(s)[y*16+2],7);
+});
+test('changing scale retains a dim marker for an off-scale programmed trig',()=>{
+ const s={focus:0,tonal:true,length:16,page:0,playhead:255,steps:Array(64).fill(0),notes:[0,2,4,5,7,9,11,12]};s.steps[3]=1|(3<<8);
+ assert.equal(renderSequence(s).filter(v=>v===5).length,1);s.notes=[0,2,3,5,7,8,10,12];assert.equal(renderSequence(s)[5*16+3],15);
+});
