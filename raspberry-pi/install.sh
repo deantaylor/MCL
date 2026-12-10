@@ -19,9 +19,12 @@ done
 [ "$(id -u)" != 0 ] || { echo "Run as your regular user, without sudo." >&2; exit 1; }
 [ -d /run/systemd/system ] || { echo "This deployment requires systemd." >&2; exit 1; }
 mkdir -p "$STATE/releases" "$STATE/data" "$STATE/backups"
+# A portable package produced on macOS contains this prebuilt firmware.
+if [ -z "$WASM" ] && [ -s "$ROOT/mcl.wasm" ]; then WASM="$ROOT/mcl.wasm"; fi
 if [ "$DEPS" = 1 ]; then
   sudo apt-get update
-  sudo apt-get install -y --no-install-recommends git build-essential clang lld python3 nodejs libasound2-dev alsa-utils pkg-config ca-certificates perl
+  sudo apt-get install -y --no-install-recommends git build-essential python3 nodejs libasound2-dev alsa-utils pkg-config ca-certificates perl
+  if [ -z "$WASM" ]; then sudo apt-get install -y --no-install-recommends clang lld; fi
   if ! command -v serialoscd >/dev/null 2>&1; then
     # Prefer the distro package if it exists. Otherwise follow monome's
     # documented source installation, with all dependencies installed.
@@ -67,7 +70,7 @@ for (const name of ['memory','mcl_setup','mcl_tick_gui','mcl_monome_enable','mcl
   if (!names.has(name)) throw Error('Incompatible firmware; missing '+name);
 }
 JS
-REV="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || printf local)"
+REV="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || { if [ -f "$ROOT/revision" ]; then cat "$ROOT/revision"; else printf local; fi; })"
 RELEASE="$(mktemp -d "$STATE/releases/$REV.XXXXXX")"
 trap 'rm -rf "$RELEASE"' EXIT
 mkdir "$RELEASE/host"
@@ -108,7 +111,6 @@ UNIT
 fi
 # Allow the regular SSH user to list/select MIDI ports and use the grid.
 sudo usermod -aG audio,dialout "$USER_NAME"
-sudo modprobe snd_seq || true
 # First-time MIDI selection. A freshly added group may require a new SSH login.
 if [ ! -s "$STATE/midi-preferences.json" ]; then
   if [ -t 0 ]; then
@@ -148,8 +150,8 @@ Environment=MCL_COREMIDI=auto
 Environment="MCL_MIDI_BRIDGE=$STATE/current/alsa-midi-bridge"
 Environment="MCL_MIDI_PREFS=$STATE/midi-preferences.json"
 Environment=MCL_HTTP_PORT=8765
-EnvironmentFile=-$STATE/environment
-WorkingDirectory=$STATE/current
+EnvironmentFile=-"$STATE/environment"
+WorkingDirectory="$STATE/current"
 ExecStart="$NODE" "$STATE/current/host/server.mjs" "$STATE/current/mcl.wasm" "$STATE/data"
 Restart=on-failure
 RestartSec=3
