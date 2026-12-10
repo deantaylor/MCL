@@ -1,0 +1,39 @@
+name: Raspberry Pi portable package
+# Build once when this packaging definition changes, not on normal code pushes.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/monome-mvp]
+    paths: ['.github/workflows/pi-package.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang lld libasound2-dev
+      - name: Validate deployment scripts and Linux MIDI bridge
+        run: |
+          bash -n raspberry-pi/*.sh
+          for script in raspberry-pi/*.sh; do bash -n "$script"; done
+          python3 -m py_compile raspberry-pi/configure-midi.py
+          c++ -std=c++17 -O2 -Wall -Wextra -pthread raspberry-pi/alsa-midi-bridge.cpp -lasound -o /tmp/mcl-alsa-bridge
+          /tmp/mcl-alsa-bridge --list-ids
+          for script in desktop-macos/*.mjs; do node --check "$script"; done
+      - name: Build portable package
+        run: MCL_WASM_JOBS=4 bash raspberry-pi/package.sh
+      - name: Verify required firmware exports
+        run: |
+          node --input-type=module -e 'import fs from "node:fs";const names=new Set(WebAssembly.Module.exports(new WebAssembly.Module(fs.readFileSync("build_wasm/mcl.wasm"))).map(x=>x.name));for(const n of ["memory","mcl_setup","mcl_tick_gui","mcl_monome_enable","mcl_monome_grid_state","mcl_monome_seq_key","mcl_monome_quantize_pending"]){if(!names.has(n))throw Error("Missing "+n)}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MCL-Pi-portable
+          path: dist/MCL-Pi-*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
