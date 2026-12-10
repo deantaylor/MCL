@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {osc,decodeOsc,renderGrid} from './monome.mjs';
+test('OSC integer and string round trip',()=>assert.deepEqual(decodeOsc(osc('/serialosc/list','127.0.0.1',1234)),{address:'/serialosc/list',args:['127.0.0.1',1234]}));
+test('OSC rejects truncated packet',()=>assert.throws(()=>decodeOsc(osc('/mcl/grid/key',1,2,1).subarray(0,-1))));
+test('grid LED state and reserved bottom row',()=>{
+ const state={offset:12,rows:[7,0,0,0,0,0],tracks:Array(16).fill(0xffffffff),queued:[0,0,0,0,0,0],clock:6};
+ state.tracks[0]=0xffff0c;state.tracks[1]=0xff0cff;
+ const frame=renderGrid(state);assert.deepEqual(frame.slice(0,4),[15,11,4,0]);assert.equal(renderGrid(state,false)[1],3);assert.equal(frame[102],15);assert.deepEqual(frame.slice(112),Array(16).fill(0));
+});

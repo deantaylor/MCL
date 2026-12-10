@@ -30,6 +30,11 @@
 #include "NoteInterface.h"
 #include "Devices/DeviceManager.h"
 #include "MCLSysConfig.h"
+#include "Project.h"
+#include "GridTrack.h"
+#include "Grid/GridTask.h"
+#include "Grid/MCLActions.h"
+#include "Drivers/MD/GridTracks/MDTrack.h"
 #include "GUI/MCLMenus.h"
 #include "ResourceManager.h"
 #include "MD.h"
@@ -847,4 +852,59 @@ extern "C" uint32_t mcl_debug_value(int32_t id) {
         }
         return 0;
     }
+}
+
+// Monome MVP: host calls only between firmware entries, never from host_yield.
+// Grid X is exposed only when the primary device is a connected Machinedrum.
+static bool monome_ready() {
+    return mcl_desktop_is_setup_done() && proj.project_loaded &&
+           MD.connected && device_manager.primary_device() == &MD;
+}
+static uint16_t monome_row_mask(uint8_t row) {
+    GridRowHeader h;
+    if (!proj.read_grid_row_header(&h, row, 0) || !h.active) return 0;
+    uint16_t mask = 0;
+    for (uint8_t c = 0; c < 16; ++c) {
+        if (h.track_type[c] == MD_TRACK_TYPE || h.track_type[c] == MDSPSX_TRACK_TYPE)
+            mask |= uint16_t(1u << c);
+    }
+    return mask;
+}
+extern "C" uint32_t mcl_monome_row(int32_t row) {
+    if (!monome_ready() || row < 0 || row >= GRID_LENGTH) return 0;
+    return monome_row_mask(uint8_t(row));
+}
+extern "C" uint32_t mcl_monome_track(int32_t track) {
+    if (!monome_ready() || track < 0 || track >= 16) return 0xffffffffu;
+    const auto active = grid_page.active_slots[track];
+    const auto playing = active == SLOT_PENDING ? grid_page.playing_slots[track] : active;
+    const auto pending = active == SLOT_PENDING ? mcl_actions.links[track].row : 255;
+    return uint32_t(playing) | (uint32_t(pending) << 8) |
+           (uint32_t(mcl_actions.deferred_rows[track]) << 16);
+}
+extern "C" uint32_t mcl_monome_queued(int32_t track, int32_t row) {
+    if (!monome_ready() || track < 0 || track >= 16 || row < 0 || row >= GRID_LENGTH) return 0;
+    auto &chain = mcl_actions.chains[track];
+    if (!chain.is_mode_queue()) return 0;
+    for (uint8_t n = 0; n < chain.num_of_links; ++n)
+        if (chain.rows[n] == row) return 1;
+    return 0;
+}
+extern "C" uint32_t mcl_monome_clock(void) {
+    if (!monome_ready() || MidiClock.state != MidiClockClass::STARTED) return 255;
+    return MidiClock.div16th_counter % 16;
+}
+extern "C" uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save) {
+    if (!monome_ready() || row < 0 || row >= GRID_LENGTH || !mask ||
+        (mask & 0xffff0000u) || (save != 0 && save != 1)) return 0;
+    if (!save) mask &= monome_row_mask(uint8_t(row));
+    if (!mask) return 0;
+    uint8_t selected[NUM_SLOTS] = {};
+    for (uint8_t c = 0; c < 16; ++c) selected[c] = (mask >> c) & 1;
+    if (!save) return grid_task.load_queue.put(mcl_cfg.load_mode, uint8_t(row), selected);
+#if MCL_FEATURE_GRID_SAVE_QUEUE
+    return grid_task.save_queue.put(uint8_t(row), selected, SAVE_SEQ);
+#else
+    return 0;
+#endif
 }

@@ -1,0 +1,70 @@
+import dgram from 'node:dgram';
+export function osc(address, ...args) {
+  const str=s=>{const b=Buffer.from(s+'\0');return Buffer.concat([b,Buffer.alloc((4-b.length%4)%4)])};
+  return Buffer.concat([str(address),str(','+args.map(v=>typeof v==='string'?'s':'i').join('')), ...args.map(v=>{if(typeof v==='string')return str(v);const b=Buffer.alloc(4);b.writeInt32BE(v);return b})]);
+}
+export function decodeOsc(b) {
+  let i=0;
+  const str=()=>{const end=b.indexOf(0,i);if(end<0)throw Error('OSC string');const s=b.toString('utf8',i,end);i=(end+4)&~3;if(i>b.length)throw Error('OSC padding');return s};
+  const address=str(), types=str();if(!address.startsWith('/')||!types.startsWith(','))throw Error('OSC header');
+  const args=[];for(const t of types.slice(1)){if(t==='s')args.push(str());else if(t==='i'){args.push(b.readInt32BE(i));i+=4}else throw Error('OSC type')}
+  if(i!==b.length)throw Error('OSC length');return {address,args};
+}
+export function renderGrid(state, pulse=true) {
+  const out=Array(128).fill(0);
+  for(let y=0;y<6;y++)for(let x=0;x<16;x++){
+    const row=state.offset+y, t=state.tracks[x]>>>0;
+    const stored=!!(state.rows[y]&(1<<x)), active=(t&255)===row;
+    const pending=((t>>>8)&255)===row||((t>>>16)&255)===row||!!(state.queued[y]&(1<<x));
+    out[y*16+x]=active?15:pending?(pulse?11:3):stored?4:0;
+  }
+  for(let x=0;x<16;x++)out[96+x]=state.clock===x?15:x%4===0?4:1;
+  return out;
+}
+// serialosc is external; no native dependency or additional playback engine.
+export class Monome {
+  constructor({onKey,deviceId,log=console.log}={}) {
+    this.onKey=onKey;this.deviceId=deviceId;this.log=log;this.socket=dgram.createSocket('udp4');this.port=0;this.device=null;this.last=null;this.state=null;this.closed=false;
+    this.socket.on('error',e=>log('Monome: '+e.message));
+    this.socket.on('message',(b,r)=>{if(r.address!=='127.0.0.1')return;try{this.receive(decodeOsc(b),r.port)}catch{}});
+    this.socket.bind(0,'127.0.0.1',()=>{if(this.closed)return;this.port=this.socket.address().port;this.discover();this.timer=setInterval(()=>{this.discover();this.paint()},250)});
+  }
+  send(port,address,...args){if(!this.closed&&this.port)this.socket.send(osc(address,...args),port,'127.0.0.1',()=>{})}
+  discover(){
+    if(!this.device||Date.now()-this.device.seen>3000){
+      if(this.device){this.device=null;this.last=null}
+      this.send(12002,'/serialosc/list','127.0.0.1',this.port);
+    }else this.send(this.device.port,'/sys/info','127.0.0.1',this.port);
+  }
+  receive({address,args},port){
+    if(address==='/serialosc/device'&&port===12002){
+      const [id,type,p]=args;
+      if(this.device||typeof id!=='string'||(this.deviceId&&id!==this.deviceId)||typeof type!=='string'||!/(grid|128|monome)/i.test(type)||!Number.isInteger(p)||p<1||p>65535)return;
+      this.device={id,port:p,seen:Date.now(),ready:false};
+      this.send(p,'/sys/host','127.0.0.1');this.send(p,'/sys/port',this.port);this.send(p,'/sys/prefix','/mcl');
+      this.send(p,'/sys/info','127.0.0.1',this.port);return;
+    }
+    if(!this.device||port!==this.device.port)return;
+    if(address==='/sys/size'){
+      this.device.seen=Date.now();
+      if(args[0]!==16||args[1]!==8){this.log('Monome MVP requires 16x8');this.device.ready=false;return}
+      if(!this.device.ready){this.device.ready=true;this.last=null;this.log('Monome connected: '+this.device.id);this.paint()}
+    }
+    if(address==='/mcl/grid/key'&&this.device.ready){
+      const [x,y,s]=args;
+      if(Number.isInteger(x)&&x>=0&&x<16&&Number.isInteger(y)&&y>=0&&y<8&&(s===0||s===1))this.onKey?.(x,y,s);
+    }
+  }
+  update(state){this.state=state;this.paint()}
+  paint(){
+    if(!this.device?.ready||!this.state)return;
+    const leds=renderGrid(this.state,Math.floor(Date.now()/250)%2===0);
+    if(this.last&&leds.every((v,i)=>v===this.last[i]))return;
+    for(const x of [0,8]){
+      const block=[];for(let y=0;y<8;y++)block.push(...leds.slice(y*16+x,y*16+x+8));
+      this.send(this.device.port,'/mcl/grid/led/level/map',x,0,...block);
+    }
+    this.last=leds;
+  }
+  close(){if(this.closed)return; if(this.device?.ready)this.send(this.device.port,'/mcl/grid/led/all',0);this.closed=true;clearInterval(this.timer);this.socket.close()}
+}

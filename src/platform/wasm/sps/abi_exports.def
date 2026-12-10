@@ -35,3 +35,9 @@ MCL_WASM_EXPORT("surface_render", "mcl_surface_render", optional, "uint32_t mcl_
 MCL_WASM_EXPORT("surface_right_labels", "mcl_surface_right_labels", optional, "uint32_t mcl_surface_right_labels(void);")
 
 MCL_WASM_EXPORT("surface_fx_delta", "mcl_surface_fx_delta", optional, "void mcl_surface_fx_delta(int32_t idx, int32_t delta);")
+
+MCL_WASM_EXPORT("monome_row", "mcl_monome_row", optional, "uint32_t mcl_monome_row(int32_t row);")
+MCL_WASM_EXPORT("monome_track", "mcl_monome_track", optional, "uint32_t mcl_monome_track(int32_t track);")
+MCL_WASM_EXPORT("monome_queued", "mcl_monome_queued", optional, "uint32_t mcl_monome_queued(int32_t track, int32_t row);")
+MCL_WASM_EXPORT("monome_clock", "mcl_monome_clock", optional, "uint32_t mcl_monome_clock(void);")
+MCL_WASM_EXPORT("monome_action", "mcl_monome_action", optional, "uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save);")
