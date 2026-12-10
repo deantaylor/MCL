@@ -18,12 +18,12 @@ public:
   bool monome_save_slot(uint8_t row, uint16_t mask, bool confirmed = false);
   void cleanup() override;
 #endif
-  bool handleEvent(gui_event_t *event);
-  void group_select();
-  void action() { save(); }
+  bool handleEvent(gui_event_t *event) override;
+  void group_select() override;
+  void action() override { save(); }
   void display_at(uint8_t y_offset);
-  void display();
-  void init();
+  void display() override;
+  void init() override;
 };
 
 #endif /* GRIDSAVEPAGE_H__ */
