@@ -54,7 +54,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         menu.addItem(midiItem)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 340),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 400),
                           styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "MCL Desktop"
