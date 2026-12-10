@@ -3,7 +3,7 @@
 Opt-in Grid X launcher for a 16×8 Monome via local serialosc. Requires a connected Machinedrum as MCL primary device and a loaded project. Build the WASM as usual, start serialosc, then run the developer server with `MCL_MONOME=1` and your existing CoreMIDI configuration. Optional `MCL_MONOME_ID` selects a device.
 
 - Rows 1–6: stored MD slots, active slots, pending/deferred/queued slots; pressing a populated slot requests a load using existing MCL load mode and quantization.
-- Row 7: MCL clock position; row 8 reserved, no controls assigned.
+- Row 7: 64-step MCL clock position (one LED per four steps, unlit when stopped); row 8 reserved, no controls assigned.
 - Authenticated existing /input endpoint accepts `{type:"monomeAction",op:"offset",row:0}` (0–122), or `{type:"monomeAction",op:"load",row:0,mask:65535}` for a whole populated row. `op:"save"` queues a save for the mask; this is intentionally not bound to a physical button. Queue acceptance is not proof of completed save.
 - No changes to Studio Grid or project file format. Adaptive sequencer and held-step CC capture are implemented below; physical MD tonal configuration and navigation remain unassigned.
 - Run `node --test desktop-macos/monome.test.mjs` for protocol and rendering tests. Firmware build and real serialosc/MD tests required before performance use.
@@ -19,3 +19,5 @@ The focused MD track determines layout: non-tonal 4×16 steps; tonal 8 scale row
 Use a disposable copy of a project; do not test saves against your only copy. Quit other Monome apps and MCL instances. Run `node --test desktop-macos/monome.test.mjs`, build with `MCL_SKIP_ENCDR=1 bash desktop-macos/app/build.sh`, and launch `MCL_MONOME=1 MCL_COREMIDI=auto node desktop-macos/server.mjs` with serialosc running and existing MIDI preferences. Copy the printed loopback URL into `URL` in another terminal. Press REC on the MD to enter step record, and exit step record to return to the launcher. The helper still accepts `page 1` for the second tonal page and `release` to cancel held keys. First verify stored clips and one launch, then stopped/running clock, then focus changes, trig add/remove, and finally one held-step filter lock. Long hold without editing leaves the trig intact. The helper is temporary; the final MD navigation remains unassigned. Report build failures and exact observed behaviour before proceeding to saves or tonal configuration.
 
 Default is C major. The melodic renderer chooses the nearest playable octave for the machine's tuning table rather than assuming octave zero is playable. Scales with fewer than seven distinct notes leave unused rows; scales with more than seven use a first-eight-note window pending pitch navigation.
+
+Playable empty sequencer cells use uniform dim brightness, without beat separators. Active notes and playhead remain highlighted.

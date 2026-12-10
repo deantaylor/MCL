@@ -18,7 +18,7 @@ export function renderGrid(state, pulse=true) {
     const pending=((t>>>8)&255)===row||((t>>>16)&255)===row||!!(state.queued[y]&(1<<x));
     out[y*16+x]=active?15:pending?(pulse?11:3):stored?4:0;
   }
-  for(let x=0;x<16;x++)out[96+x]=state.clock===x?15:x%4===0?4:1;
+  for(let x=0;x<16;x++)out[96+x]=state.clock>=0&&state.clock<64&&Math.floor(state.clock/4)===x?15:0;
   return out;
 }
 export function renderSequence(state) {
@@ -31,7 +31,7 @@ export function renderSequence(state) {
     const note=state.tonal?state.notes[7-y]:-1;
     if(state.tonal&&note===255)continue;
     const active=(v&1)!==0&&(!state.tonal||((v>>>8)&255)===note);
-    out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:x%4===0?2:1;
+    out[y*16+x]=active?((v&2)?12:15):step===state.playhead?7:1;
   }
   return out;
 }

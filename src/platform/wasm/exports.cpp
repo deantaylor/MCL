@@ -895,7 +895,7 @@ extern "C" uint32_t mcl_monome_queued(int32_t track, int32_t row) {
 }
 extern "C" uint32_t mcl_monome_clock(void) {
     if (!monome_ready() || MidiClock.state != MidiClockClass::STARTED) return 255;
-    return MidiClock.div16th_counter % 16;
+    return MidiClock.div16th_counter % 64;
 }
 extern "C" uint32_t mcl_monome_action(int32_t row, uint32_t mask, int32_t save) {
     if (!monome_ready() || row < 0 || row >= GRID_LENGTH || !mask ||
