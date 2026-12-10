@@ -89,6 +89,8 @@ if systemctl cat serialoscd.service >/dev/null 2>&1; then
   sudo systemctl enable --now serialoscd.service
 elif systemctl cat serialosc.service >/dev/null 2>&1; then
   sudo systemctl enable --now serialosc.service
+elif systemctl --user is-active --quiet serialoscd.service || systemctl --user is-active --quiet serialosc.service; then
+  echo "Using existing user serialosc service. Ensure it starts at boot."
 else
   sudo tee /etc/systemd/system/mcl-pi-serialosc.service >/dev/null <<UNIT
 [Unit]
@@ -114,7 +116,7 @@ sudo usermod -aG audio,dialout "$USER_NAME"
 # First-time MIDI selection. A freshly added group may require a new SSH login.
 if [ ! -s "$STATE/midi-preferences.json" ]; then
   if [ -t 0 ]; then
-    python3 "$RELEASE/configure-midi.py" --bridge "$RELEASE/alsa-midi-bridge" --prefs "$STATE/midi-preferences.json" || true
+    sudo -u "$USER_NAME" python3 "$RELEASE/configure-midi.py" --bridge "$RELEASE/alsa-midi-bridge" --prefs "$STATE/midi-preferences.json" || true
   fi
 fi
 # Stop only after the new code has compiled. Backup saved project data before
@@ -150,8 +152,8 @@ Environment=MCL_COREMIDI=auto
 Environment="MCL_MIDI_BRIDGE=$STATE/current/alsa-midi-bridge"
 Environment="MCL_MIDI_PREFS=$STATE/midi-preferences.json"
 Environment=MCL_HTTP_PORT=8765
-EnvironmentFile=-"$STATE/environment"
-WorkingDirectory="$STATE/current"
+EnvironmentFile=-$STATE/environment
+WorkingDirectory=$STATE/current
 ExecStart="$NODE" "$STATE/current/host/server.mjs" "$STATE/current/mcl.wasm" "$STATE/data"
 Restart=on-failure
 RestartSec=3
