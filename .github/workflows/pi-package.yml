@@ -20,9 +20,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang lld libasound2-dev
       - name: Validate deployment scripts and Linux MIDI bridge
         run: |
-          bash -n raspberry-pi/*.sh
           for script in raspberry-pi/*.sh; do bash -n "$script"; done
           python3 -m py_compile raspberry-pi/configure-midi.py
+          # Unit directives containing paths must remain unquoted (verified by systemd-analyze).
+          grep -Fx 'WorkingDirectory=$STATE/current' raspberry-pi/install.sh
+          grep -Fx 'EnvironmentFile=-$STATE/environment' raspberry-pi/install.sh
           c++ -std=c++17 -O2 -Wall -Wextra -pthread raspberry-pi/alsa-midi-bridge.cpp -lasound -o /tmp/mcl-alsa-bridge
           /tmp/mcl-alsa-bridge --list-ids
           for script in desktop-macos/*.mjs; do node --check "$script"; done
