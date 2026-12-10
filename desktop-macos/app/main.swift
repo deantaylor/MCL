@@ -54,7 +54,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         menu.addItem(midiItem)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 530),
                           styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "MCL Desktop"
@@ -225,19 +225,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
         }
     }
     @objc private func changeMIDI() {
-        let alert = NSAlert()
-        alert.messageText = "Change MIDI ports?"
-        alert.informativeText = "Stop playback and save your project first. The engine will restart."
-        alert.addButton(withTitle: "Continue")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard stop() else { return }
-        configureMIDI()
+        configureMIDI(editing: true)
     }
-    private func configureMIDI() {
+    private func configureMIDI(editing: Bool = false) {
         trace("Entering MIDI setup")
-        midiConfirmed = false
-        window.orderOut(nil)
+        if !editing {
+            midiConfirmed = false
+            window.orderOut(nil)
+        }
         while true {
             var devices: [Endpoint] = []
             var errorText: String?
@@ -280,15 +275,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
             alert.informativeText = errorText ?? (inputs.isEmpty || outputs.isEmpty ? "No usable MIDI input/output pair found. Connect your interface and refresh." : "Choose the primary Machinedrum connection and any additional MIDI ports.")
             if projects.wasUnclean { alert.informativeText += "\nPrevious session ended unexpectedly. Existing workspace data and backups are preserved." }
             alert.accessoryView = view
-            alert.addButton(withTitle: "Start MCL")
+            alert.addButton(withTitle: editing ? "Apply" : "Start MCL")
             alert.addButton(withTitle: "Refresh Devices")
-            alert.addButton(withTitle: hasSavedMIDI() ? "Cancel" : "Quit")
+            alert.addButton(withTitle: editing || hasSavedMIDI() ? "Cancel" : "Quit")
             alert.buttons[0].isEnabled = !inputs.isEmpty && !outputs.isEmpty
             trace("Showing MIDI modal")
             NSApp.activate(ignoringOtherApps: true)
             let result = alert.runModal()
             trace("MIDI modal returned \(result.rawValue)")
             if result == .alertThirdButtonReturn {
+                if editing { return }
                 if hasSavedMIDI() { midiConfirmed = true; DispatchQueue.main.async { [weak self] in self?.start() } }
                 else { NSApp.terminate(nil) }
                 return
@@ -317,6 +313,24 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                     ports.append(pair)
                 }
                 let prefs = ["ports": ports]
+                if editing {
+                    let changed = (0..<3).contains { port in
+                        ["input", "output"].contains { key in
+                            let oldID = port < previous.count ? previous[port][key] as? Int : nil
+                            return oldID != (ports[port][key] as? Int)
+                        }
+                    }
+                    guard changed else { return }
+                    if host?.isRunning == true {
+                        let confirm = NSAlert()
+                        confirm.messageText = "Restart MCL to apply MIDI changes?"
+                        confirm.informativeText = "Stop playback and save your project before restarting."
+                        confirm.addButton(withTitle: "Apply and Restart")
+                        confirm.addButton(withTitle: "Cancel")
+                        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+                        guard stop() else { return }
+                    }
+                }
                 try FileManager.default.createDirectory(at: prefsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONSerialization.data(withJSONObject: prefs).write(to: prefsURL, options: .atomic)
                 midiConfirmed = true
@@ -326,6 +340,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindow
                 return
             } catch {
                 let warning = NSAlert(); warning.messageText = "Could not save MIDI preferences"; warning.informativeText = error.localizedDescription; warning.runModal()
+                if editing && host == nil && hasSavedMIDI() { midiConfirmed = true; DispatchQueue.main.async { [weak self] in self?.start() }; return }
             }
         }
     }
