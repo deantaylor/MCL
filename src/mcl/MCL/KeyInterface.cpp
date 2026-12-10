@@ -154,6 +154,10 @@ bool mcl_fill_key(uint8_t key, bool key_release);
 
 void KeyInterface::key_event(uint8_t key, bool key_release) {
   set_key_state(key, !key_release);
+#if defined(__wasm__)
+  extern bool mcl_monome_tonal_key(uint8_t key, bool release);
+  if (mcl_monome_tonal_key(key, key_release)) return;
+#endif
   if (mcl_fill_key(key, key_release)) {
     return;
   }
