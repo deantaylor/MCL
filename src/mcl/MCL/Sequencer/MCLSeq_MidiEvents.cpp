@@ -201,7 +201,7 @@ void MCLSeqMidiEvents::onControlChangeCallback_Midi(uint8_t *msg) {
   uint8_t track = 255;
   uint8_t track_param = 255;
 
-#ifdef MCL_MACOS_TIMESTAMPED_MIDI
+#if defined(__wasm__)
   extern bool mcl_monome_capture_cc(uint8_t, uint8_t, uint8_t);
   if (mcl_monome_capture_cc(channel, param, value)) return;
 #endif

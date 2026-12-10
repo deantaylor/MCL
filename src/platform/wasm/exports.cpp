@@ -1290,8 +1290,8 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
         if ((monome_delete_on_release & bit) && uint32_t(read_clock_ms() - monome_pressed_at[step]) < 300u) {
             tr.clear_step(step); monome_harmony[track].steps[step].valid = false; monome_dirty(track);
         }
-        monome_held &= ~bit; monome_delete_on_release &= ~bit;
-        if (!monome_held) monome_release();
+        // Release while the hold is still visible to native popup cleanup.
+        monome_release();
         return 1;
     }
     if (monome_held || note_interface.notes_on || SeqPage::show_seq_menu ||
@@ -1324,10 +1324,10 @@ extern "C" uint32_t mcl_monome_seq_key(int32_t track, int32_t step, int32_t note
     monome_pressed_at[step] = read_clock_ms();
     uint8_t params[SPS_PARAMS_PER_TRACK];
     memset(params, 255, sizeof(params));
+    seq_step_page.monome_begin_hold(uint8_t(step));
     tr.get_step_locks(step, params, true);
     tr.set_live_param_update(false);
     monome_editor = tr.begin_param_editor(params, sizeof(params));
-    seq_step_page.monome_begin_hold(uint8_t(step));
     return 1;
 }
 // Called before ordinary kit/mixer CC handling; held-step edits must not
@@ -1371,6 +1371,11 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
     const bool snap = tr.uses_note_pitch() && param == tr.pitch_lock_param_id();
     uint8_t pitch = value;
     int16_t degree = 0;
+    // Match native step editing: a knob movement must not be interpreted
+    // as a subsequent encoder-button release that removes the new lock.
+    uint8_t key = 0;
+    if (tr.key_for_param(param, &key)) key_interface.ignoreNextEvent(key);
+    monome_delete_on_release = 0;
     if (snap && !monome_snap_pitch(track, tr, value, pitch, degree)) {
         // Consume an unrepresentable pitch edit rather than changing the kit.
         return true;
@@ -1383,6 +1388,9 @@ bool mcl_monome_capture_cc(uint8_t channel, uint8_t cc, uint8_t value) {
         if (tr.set_track_locks(step, param, pitch)) {
             if (snap) monome_harmony[track].steps[step] = {degree, pitch, true};
             dirty = true;
+        } else {
+            char msg[] = "LOCK PARAMS FULL";
+            MD.popup_text(msg, 0);
         }
     }
     if (dirty) {
