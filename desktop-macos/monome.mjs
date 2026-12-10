@@ -10,13 +10,14 @@ export function decodeOsc(b) {
   const args=[];for(const t of types.slice(1)){if(t==='s')args.push(str());else if(t==='i'){args.push(b.readInt32BE(i));i+=4}else throw Error('OSC type')}
   if(i!==b.length)throw Error('OSC length');return {address,args};
 }
-export function renderGrid(state, pulse=true) {
+export function renderGrid(state, pulse=true, activeLevel=12) {
   const out=Array(128).fill(0);
   for(let y=0;y<6;y++)for(let x=0;x<16;x++){
     const row=state.offset+y, t=state.tracks[x]>>>0;
     const stored=!!(state.rows[y]&(1<<x)), active=(t&255)===row;
     const pending=((t>>>8)&255)===row||((t>>>16)&255)===row||!!(state.queued[y]&(1<<x));
-    out[y*16+x]=active?15:pending?(pulse?11:3):stored?4:0;
+    const cursor=state.cursorRow===row&&state.cursorCol===x;
+    out[y*16+x]=cursor?15:pending?(pulse?11:2):active?(state.clock===255?8:activeLevel):stored?4:0;
   }
   if(Number.isInteger(state.clock)&&state.clock>=0&&state.clock<64){
     const bar=Math.floor(state.clock/16),step=state.clock%16;
@@ -45,7 +46,7 @@ export class Monome {
     this.onKey=onKey;this.onDisconnect=onDisconnect;this.deviceId=deviceId;this.log=log;this.socket=dgram.createSocket('udp4');this.port=0;this.device=null;this.last=null;this.state=null;this.closed=false;
     this.socket.on('error',e=>log('Monome: '+e.message));
     this.socket.on('message',(b,r)=>{if(this.closed||r.address!=='127.0.0.1')return;try{this.receive(decodeOsc(b),r.port)}catch{}});
-    this.socket.bind(0,'127.0.0.1',()=>{if(this.closed){this.socket.close();return}this.port=this.socket.address().port;this.discover();this.timer=setInterval(()=>{this.discover();this.paint()},250)});
+    this.socket.bind(0,'127.0.0.1',()=>{if(this.closed){this.socket.close();return}this.port=this.socket.address().port;this.discover();this.timer=setInterval(()=>{this.discover()},250);this.paintTimer=setInterval(()=>this.paint(),40)});
   }
   send(port,address,...args){if(!this.closed&&this.port)this.socket.send(osc(address,...args),port,'127.0.0.1',()=>{})}
   discover(){
@@ -76,7 +77,7 @@ export class Monome {
   update(state){this.state=state;this.paint()}
   paint(){
     if(!this.device?.ready||!this.state)return;
-    const leds=this.state.view==='seq'?renderSequence(this.state):renderGrid(this.state,Math.floor(Date.now()/250)%2===0);
+    const leds=this.state.view==='seq'?renderSequence(this.state):renderGrid(this.state,Math.floor(Date.now()/125)%2===0,Math.round(9+5*Math.sin(Date.now()*Math.PI/500)));
     if(this.last&&leds.every((v,i)=>v===this.last[i]))return;
     for(const x of [0,8]){
       const block=[];for(let y=0;y<8;y++)block.push(...leds.slice(y*16+x,y*16+x+8));
@@ -86,7 +87,7 @@ export class Monome {
   }
   close(){
     if(this.closed)return this.closePromise??Promise.resolve();
-    this.closed=true;clearInterval(this.timer);
+    this.closed=true;clearInterval(this.timer);clearInterval(this.paintTimer);
     this.closePromise=new Promise(resolve=>{
       if(!this.port){resolve();return}
       const finish=()=>{try{this.socket.close(()=>resolve())}catch{resolve()}};

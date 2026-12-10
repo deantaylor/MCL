@@ -52,3 +52,6 @@ MCL_WASM_EXPORT("monome_seq_key", "mcl_monome_seq_key", optional, "uint32_t mcl_
 MCL_WASM_EXPORT("monome_step_record", "mcl_monome_step_record", optional, "uint32_t mcl_monome_step_record(void);")
 
 MCL_WASM_EXPORT("desktop_shutdown_devices", "mcl_desktop_shutdown_devices", optional, "void mcl_desktop_shutdown_devices(void);")
+
+MCL_WASM_EXPORT("monome_grid_state", "mcl_monome_grid_state", optional, "uint32_t mcl_monome_grid_state(void);")
+MCL_WASM_EXPORT("monome_grid_press", "mcl_monome_grid_press", optional, "uint32_t mcl_monome_grid_press(int32_t row, uint32_t mask, int32_t mode);")

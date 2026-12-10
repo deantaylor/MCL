@@ -1089,3 +1089,22 @@ extern "C" void mcl_desktop_shutdown_devices(void) {
     MD.deactivate_enhanced_gui();
     MD.deactivate_enhanced_midi();
 }
+
+extern "C" uint32_t mcl_monome_grid_state(void) {
+    if (!monome_ready()) return 0xffffffffu;
+    const auto page = mcl.currentPage();
+    const uint8_t mode = page == GRID_SAVE_PAGE ? 2 : page == GRID_LOAD_PAGE ? 1 : 0;
+    const uint8_t col = grid_page.cur_grid == 0 ? grid_page.getCol() : 255;
+    return uint32_t(grid_page.getRow()) | (uint32_t(col) << 8) |
+           (uint32_t(mode) << 16) | (uint32_t(grid_save_page.monome_confirm_row) << 24);
+}
+extern "C" uint32_t mcl_monome_grid_press(int32_t row, uint32_t mask, int32_t mode) {
+    if (!monome_ready() || row < 0 || row >= GRID_LENGTH || !mask ||
+        (mask & 0xffff0000u)) return 0;
+    const auto page = mcl.currentPage();
+    if (mode == 2 && page == GRID_SAVE_PAGE)
+        return grid_save_page.monome_save_slot(row, mask);
+    if (mode != 2 && page != GRID_SAVE_PAGE && page != SEQ_STEP_PAGE)
+        return mcl_monome_action(row, mask, 0);
+    return 0;
+}

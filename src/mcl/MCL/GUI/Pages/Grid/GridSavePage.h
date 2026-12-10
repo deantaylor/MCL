@@ -12,6 +12,12 @@ public:
                Encoder *e2 = NULL, Encoder *e3 = NULL, Encoder *e4 = NULL)
       : GridIOPage(e1, e2, e3, e4) {}
   void save();
+#if defined(__wasm__)
+  uint8_t monome_confirm_row = 255;
+  uint16_t monome_confirm_mask = 0;
+  bool monome_save_slot(uint8_t row, uint16_t mask, bool confirmed = false);
+  void cleanup() override;
+#endif
   bool handleEvent(gui_event_t *event);
   void group_select();
   void action() { save(); }

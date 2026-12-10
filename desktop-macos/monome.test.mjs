@@ -6,7 +6,7 @@ test('OSC rejects truncated packet',()=>assert.throws(()=>decodeOsc(osc('/mcl/gr
 test('grid LED state and reserved bottom row',()=>{
  const state={offset:12,rows:[7,0,0,0,0,0],tracks:Array(16).fill(0xffffffff),queued:[0,0,0,0,0,0],clock:6};
  state.tracks[0]=0xffff0c;state.tracks[1]=0xff0cff;
- const frame=renderGrid(state);assert.deepEqual(frame.slice(0,4),[15,11,4,0]);assert.equal(renderGrid(state,false)[1],3);assert.equal(frame[102],15);assert.deepEqual(frame.slice(112),Array(16).fill(0));
+ const frame=renderGrid(state);assert.deepEqual(frame.slice(0,4),[12,11,4,0]);assert.equal(renderGrid(state,false)[1],2);assert.equal(frame[102],15);assert.deepEqual(frame.slice(112),Array(16).fill(0));
 });
 
 test('adaptive sequence renderer',()=>{
@@ -30,4 +30,9 @@ test('empty sequencer cells stay dark except at playhead',()=>{
  const state={focus:0,tonal:false,length:64,playhead:17,page:0,steps:Array(64).fill(0)};
  const expected=Array(128).fill(0);expected[17]=7;
  assert.deepEqual(renderSequence(state),expected);
+});
+
+test('cursor is solid on empty or playing cells and playback pulses independently',()=>{
+ const s={offset:12,cursorRow:12,cursorCol:2,rows:[3,0,0,0,0,0],tracks:Array(16).fill(0xffffffff),queued:Array(6).fill(0),clock:6};s.tracks[0]=0xffff0c;
+ assert.deepEqual(renderGrid(s,true,5).slice(0,3),[5,4,15]);assert.deepEqual(renderGrid(s,false,14).slice(0,3),[14,4,15]);s.cursorCol=0;assert.equal(renderGrid(s,true,5)[0],15);
 });

@@ -23,3 +23,5 @@ Default is C major. The melodic renderer chooses the nearest playable octave for
 Empty sequencer cells remain unlit, without beat separators. Active notes and playhead remain highlighted.
 
 Normal app quit clears the connected Monome and sends MD record/key/encoder/enhanced GUI and MIDI release commands before closing CoreMIDI. Forced termination or a physically disconnected device cannot guarantee cleanup.
+
+Launcher follows the native Grid X cursor; solid cursor overrides pulsing loaded clip, queued clips flash faster, stored clips dim. The six-row viewport follows the native row cursor. MD FUNC+YES opens existing hosted Save page; press a Monome slot to queue a save, occupied destinations require MD YES confirmation, NO cancels. No MD arrow mappings changed. Native grid Y remains outside Monome scope.
