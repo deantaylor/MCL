@@ -1119,9 +1119,7 @@ extern "C" uint32_t mcl_monome_grid_state(void) {
     return uint32_t(grid_page.getRow()) | (uint32_t(col) << 8) |
            (uint32_t(mode) << 16) | (uint32_t(grid_save_page.monome_confirm_row) << 24);
 }
-// A new clip owns one live track until its first successful save.
-static uint8_t monome_draft_track = 255, monome_draft_row = 255;
-static bool monome_draft_error = false;
+// Empty-slot selection prepares a live track without entering record or saving the destination.
 static void monome_notice(const char *message) {
     char text[32] = {};
     strncpy(text, message, sizeof(text)-1);
@@ -1131,30 +1129,6 @@ static bool monome_save_live(uint8_t track, uint8_t row) {
     uint8_t selected[NUM_SLOTS] = {};
     selected[track] = 1;
     return mcl_actions.save_tracks(row, selected, SAVE_SEQ);
-}
-static bool monome_finish_draft() {
-    if (monome_draft_track == 255) return true;
-    if (!monome_ready()) return false;
-    monome_release();
-    if (!monome_save_live(monome_draft_track, monome_draft_row)) {
-        monome_draft_error = true;
-        monome_notice("SAVE FAILED");
-        return false;
-    }
-    const uint8_t track = monome_draft_track, row = monome_draft_row;
-    grid_page.active_slots[track] = row;
-    grid_page.playing_slots[track] = row;
-    grid_page.reload_slot_models = false;
-    monome_draft_track = monome_draft_row = 255;
-    monome_draft_error = false;
-    return true;
-}
-extern "C" uint32_t mcl_monome_draft_tick(void) {
-    if (monome_draft_track == 255) return 0;
-    if (monome_draft_error) return 2;
-    if (mcl.currentPage() == SEQ_STEP_PAGE && !SeqPage::recording &&
-        MD.currentTrack == monome_draft_track) return 1;
-    return monome_finish_draft() ? 0 : 2;
 }
 static bool monome_new_clip(uint8_t track, uint8_t row) {
     if (mcl.currentPage() != GRID_PAGE || grid_page.cur_grid != 0 ||
@@ -1191,27 +1165,18 @@ static bool monome_new_clip(uint8_t track, uint8_t row) {
     selected[track] = 1;
     mcl_actions.clear_tracks(selected);
     grid_page.playing_slots[track] = SLOT_DISABLED;
-    monome_draft_track = track;
-    monome_draft_row = row;
-    monome_draft_error = false;
     grid_page.jump_to_row(row);
     param1.cur = param1.old = track;
     grid_page.cur_col = track < MAX_VISIBLE_COLS ? track : MAX_VISIBLE_COLS-1;
     MD.currentTrack = track;
     last_primary_track = track;
     MD.mixer()->select_track(DeviceContext::for_device(&MD, DeviceIdx::Primary), track);
-    seq_step_page.prepare = true;
-    seq_step_page.last_page = GRID_PAGE;
-    SeqPage::mask_type = MASK_PATTERN;
-    SeqPage::page_select = 0;
-    mcl.setPage(SEQ_STEP_PAGE);
-    seq_step_page.select_track(&MD, track, false);
+    // REC and SAVE remain explicit native MD operations.
     return true;
 }
 extern "C" uint32_t mcl_monome_grid_press(int32_t row, uint32_t mask, int32_t mode) {
     if (!monome_ready() || row < 0 || row >= GRID_LENGTH || !mask ||
         (mask & 0xffff0000u)) return 0;
-    if (monome_draft_track != 255 && !monome_finish_draft()) return 0;
     const auto page = mcl.currentPage();
     if (mode == 2 && page == GRID_SAVE_PAGE)
         return grid_save_page.monome_save_slot(row, mask);
