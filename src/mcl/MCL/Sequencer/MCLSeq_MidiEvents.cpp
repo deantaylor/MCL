@@ -1,6 +1,3 @@
-#if defined(__wasm__)
-#include "host_controller_hooks.h"
-#endif
 #include "MCLSeq_Internal.h"
 
 #include "GUI/Pages/CommonPages.h"
@@ -204,9 +201,6 @@ void MCLSeqMidiEvents::onControlChangeCallback_Midi(uint8_t *msg) {
   uint8_t track = 255;
   uint8_t track_param = 255;
 
-#if defined(__wasm__)
-  if (mcl_host_controller_cc(channel, param, value)) return;
-#endif
   uint8_t fill_track = param - 68;
   uint8_t control_ch = channel - MD.global.baseChannel;
   if (fill_track < 4 && control_ch < 4) {

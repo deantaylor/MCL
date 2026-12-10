@@ -1,6 +1,3 @@
-#if defined(__wasm__)
-#include "host_controller_hooks.h"
-#endif
 #include "MDTrack.h"
 #include "MD.h"
 #include "Grid/MCLActions.h"
@@ -261,9 +258,6 @@ void MDTrack::load_seq_data(SeqTrack *seq_track) {
   if (seq_track == nullptr) {
     return;
   }
-#if defined(__wasm__)
-  mcl_host_controller_sequence_loaded(seq_track);
-#endif
 
   MDSeqTrack *md_seq_track = (MDSeqTrack *)seq_track;
   uint8_t *dest = md_seq_track->data();
